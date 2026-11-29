@@ -8,6 +8,8 @@ from bookpod import pages
 
 try:
     from PIL import Image
+
+    Image.init()  # the PDF writer needs the JPEG plugin loaded
 except ImportError:
     Image = None
 
