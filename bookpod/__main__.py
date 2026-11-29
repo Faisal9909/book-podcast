@@ -108,6 +108,16 @@ def cmd_decide(args) -> int:
     return 0
 
 
+def cmd_verse(args) -> int:
+    mushaf = load_mushaf()
+    if mushaf is None:
+        print("ملف المصحف غير موجود")
+        return 1
+    found = mushaf.vowelled(args.text)
+    print(found or "لا تطابق المصحف")
+    return 0 if found else 1
+
+
 def cmd_episodes(args) -> int:
     book = Book.open(args.data, args.slug)
     chapters = [
@@ -163,6 +173,7 @@ def parser() -> argparse.ArgumentParser:
     command("check", cmd_check, slug)
     command("review", cmd_review, slug, (["--skip"], {"action": "store_true"}), (["--close"], {"action": "store_true"}))
     command("decide", cmd_decide, slug, (["n"], {"type": int}), (["decision"], {}))
+    command("verse", cmd_verse, (["text"], {}))
     command("episodes", cmd_episodes, slug)
     command("voice", cmd_voice, slug, (["--episodes"], {"default": "all"}))
     command("link", cmd_link, slug)
