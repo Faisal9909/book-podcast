@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.superpowers/
+_site/
+*.mp3
+*.wav
+*.pdf
