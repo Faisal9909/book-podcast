@@ -143,8 +143,7 @@ def _spoken(book: Book, mushaf: Mushaf | None):
         left = len(UNSPOKEN.findall(spoken))
         if left:
             yield where, f"رموز لا تُنطق: {left}"
-        changed = _changed_words(f"{chapter.title}
-{chapter.text}", spoken)
+        changed = _changed_words(chapter.title + "\n" + chapter.text, spoken)
         if changed:
             yield where, f"مواضع تغيّر لفظها: {changed}"
         wrong = sum(mushaf is None or mushaf.vowelled(v) != v for v in verses_in(spoken))
