@@ -1,5 +1,6 @@
 {
  "words_per_minute": 85,
  "verse_voice": "ar-SA-HamedNeural",
- "fasih_commit": "c0cb81b7b2f24de008938d0639ee74248297e5bc"
+ "fasih_commit": "c0cb81b7b2f24de008938d0639ee74248297e5bc",
+ "weights_revision": "348f715a4fe52fd4dd39240f420ace2ea29150a3"
 }

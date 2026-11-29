@@ -1,0 +1,105 @@
+# Records a book's episodes with Fasih, one machine each, and publishes the channel.
+# The book's text and audio stay in the private data repository: nothing here prints text or
+# uploads audio as a workflow artifact.
+name: voice
+run-name: voice ${{ inputs.slug }} ${{ inputs.episodes }}
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: "Book folder in the data repository"
+        required: true
+      episodes:
+        description: "Episode numbers, e.g. 1,2,3, or all for those not recorded yet"
+        default: all
+permissions:
+  contents: read
+concurrency:
+  group: voice-${{ inputs.slug }}
+  cancel-in-progress: false
+env:
+  DATA_REPO: ${{ github.repository_owner }}/book-podcast-data
+  SLUG: ${{ inputs.slug }}
+  EPISODES: ${{ inputs.episodes }}
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      episodes: ${{ steps.list.outputs.episodes }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+      - id: list
+        env:
+          GH_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: |
+          [[ "$SLUG" =~ ^[a-z0-9-]+$ ]] || { echo "bad slug"; exit 1; }
+          gh release view "$SLUG" -R "$DATA_REPO" >/dev/null 2>&1 || gh release create "$SLUG" -R "$DATA_REPO" --title "$SLUG" --notes ""
+          gh release view "$SLUG" -R "$DATA_REPO" --json assets --jq '.assets[].name' > have.txt
+          echo "episodes=$(python3 -m bookpod.todo data "$SLUG" "$EPISODES" have.txt)" >> "$GITHUB_OUTPUT"
+
+  voice:
+    needs: plan
+    if: needs.plan.outputs.episodes != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        n: ${{ fromJSON(needs.plan.outputs.episodes) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: voice-requirements.txt
+      - name: Install
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          pip install -q torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install -q -r voice-requirements.txt
+          git clone -q https://github.com/NightPrinceY/Fasih-TTS-V1 fasih-repo
+          git -C fasih-repo checkout -q "$(python3 -c 'import json; print(json.load(open("config.json"))["fasih_commit"])')"
+      - uses: actions/cache@v4
+        with:
+          path: weights
+          key: fasih-weights-${{ hashFiles('config.json') }}
+      - name: Weights
+        run: |
+          python - <<'PY'
+          import json
+          from huggingface_hub import hf_hub_download
+          revision = json.load(open("config.json"))["weights_revision"]
+          for f in ["config.json", "model.pth", "speaker_latents.pt", "vocab.json"]:
+              hf_hub_download("NightPrince/Fasih-TTS-V1", f, revision=revision, local_dir="weights")
+          PY
+      - name: Record
+        env:
+          COQUI_TOS_AGREED: "1"
+          N: ${{ matrix.n }}
+        run: |
+          ep=$(printf 'ep%02d' "$N")
+          export VERSE_VOICE="$(python3 -c 'import json; print(json.load(open("config.json"))["verse_voice"])')"
+          while true; do
+            rc=0
+            python -m bookpod.synth "$PWD/fasih-repo" "$PWD/weights" "$PWD/data/books/$SLUG/episodes/$ep.json" "$PWD/out.wav" || rc=$?
+            [ "$rc" = 3 ] || break
+          done
+          [ "$rc" = 0 ]
+          ffmpeg -v error -y -i out.wav -ac 1 -ar 24000 -b:a 32k "$ep.mp3"
+      - name: Keep in the private repository
+        env:
+          GH_TOKEN: ${{ secrets.DATA_TOKEN }}
+          N: ${{ matrix.n }}
+        run: gh release upload "$SLUG" "$(printf 'ep%02d' "$N").mp3" -R "$DATA_REPO" --clobber
