@@ -35,6 +35,7 @@ def gate(book: Book, stage: str, mushaf: Mushaf | None = None) -> list[Problem]:
         "spoken": _spoken,
         "tashkeel": _tashkeel,
         "episodes": _episodes,
+        "voiced": _voiced,
     }.get(stage)
     return [Problem(stage, where, message) for where, message in check(book, mushaf)] if check else []
 
@@ -188,3 +189,10 @@ def _episodes(book: Book, mushaf: Mushaf | None):
     want, got = vowelled_paragraphs(book), sum((e["paragraphs"] for e in episodes), [])
     if want != got:
         yield "الكتاب", f"فقرات الحلقات {len(got)} لا تطابق فقرات الكتاب {len(want)}"
+
+
+def _voiced(book: Book, mushaf: Mushaf | None):
+    want = sorted(int(f.stem[2:]) for f in (book.dir / "episodes").glob("ep*.json"))
+    left = set(want) - set(read_json(book.dir / "published.json", []))
+    if left:
+        yield "الكتاب", f"حلقات لم تُنشر: {len(left)} من {len(want)}"

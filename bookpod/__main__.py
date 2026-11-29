@@ -2,10 +2,12 @@
 import argparse
 import json
 import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
-from . import pages, quran, review
+from . import feed, pages, quran, review
 from .chapters import Chapter, from_lines
 from .checks import chapter_file, gate
 from .episodes import split
@@ -13,6 +15,8 @@ from .store import STAGES, Book, read_json, write_json
 
 HERE = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("BOOKPOD_DATA") or HERE.parent / "book-podcast-data")
+CODE_REPO = "Faisal9909/book-podcast"
+SITE = "faisal9909.github.io/book-podcast"
 CONFIG = HERE / "config.json"
 MUSHAF = HERE / "data" / "quran-simple.txt"
 
@@ -40,6 +44,7 @@ def cmd_start(args) -> int:
         images = Path(args.images) / book.slug
         if not any(images.glob("*.png")):
             pages.render(args.pdf, images)
+    feed.token(args.data)
     pages.read(images, book.dir / "ocr")
     if book.stage == "received":
         book.advance("ocr")
@@ -118,6 +123,26 @@ def cmd_episodes(args) -> int:
     return 0
 
 
+def cmd_voice(args) -> int:
+    book = Book.open(args.data, args.slug)
+    if STAGES.index(book.stage) < STAGES.index("episodes"):
+        print(f"المرحلة الآن {book.stage}، والتسجيل بعد episodes")
+        return 1
+    inputs = ["-f", f"slug={book.slug}", "-f", f"episodes={args.episodes}"]
+    if not shutil.which("gh"):
+        print(f"شغّل voice.yml في {CODE_REPO} بالمدخلات: slug={book.slug} episodes={args.episodes}")
+        return 0
+    return subprocess.run(["gh", "workflow", "run", "voice.yml", "-R", CODE_REPO, *inputs]).returncode
+
+
+def cmd_link(args) -> int:
+    book = Book.open(args.data, args.slug)
+    address = f"{SITE}/{feed.token(args.data)}/{book.slug}.xml"
+    print(f"https://{address}")
+    print(f"podcast://{address}")
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="bookpod")
     p.add_argument("--data", type=Path, default=DATA)
@@ -139,6 +164,8 @@ def parser() -> argparse.ArgumentParser:
     command("review", cmd_review, slug, (["--skip"], {"action": "store_true"}), (["--close"], {"action": "store_true"}))
     command("decide", cmd_decide, slug, (["n"], {"type": int}), (["decision"], {}))
     command("episodes", cmd_episodes, slug)
+    command("voice", cmd_voice, slug, (["--episodes"], {"default": "all"}))
+    command("link", cmd_link, slug)
     return p
 
 

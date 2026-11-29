@@ -103,3 +103,78 @@ jobs:
           GH_TOKEN: ${{ secrets.DATA_TOKEN }}
           N: ${{ matrix.n }}
         run: gh release upload "$SLUG" "$(printf 'ep%02d' "$N").mp3" -R "$DATA_REPO" --clobber
+
+  publish:
+    needs: [plan, voice]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+      actions: write
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+      - id: pages
+        uses: actions/configure-pages@v5
+      - name: Hide the secret path from the log
+        run: echo "::add-mask::$(python3 -c 'from bookpod.feed import token; print(token("data"))')"
+      - name: Fetch the audio of every book
+        env:
+          GH_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: |
+          for book in data/books/*/; do
+            slug=$(basename "$book")
+            mkdir -p "releases/$slug"
+            if gh release view "$slug" -R "$DATA_REPO" --json assets --jq '.assets | length' 2>/dev/null | grep -qv '^0$'; then
+              gh release download "$slug" -R "$DATA_REPO" -D "releases/$slug" --clobber
+            fi
+          done
+      - name: Build the site
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+        run: python3 -m bookpod.feed data releases _site "$SITE_URL"
+      - uses: actions/upload-pages-artifact@v3
+        id: upload
+        with:
+          path: _site
+          retention-days: 1
+      - uses: actions/deploy-pages@v4
+      # Anyone signed in can download a public repository's artifacts, and this one is the whole site.
+      - name: Delete the site artifact
+        if: always() && steps.upload.outputs.artifact_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ steps.upload.outputs.artifact_id }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT"
+      - name: Every episode answers
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+        run: python3 -m bookpod.probe _site "$SITE_URL"
+      - name: Record what is published
+        env:
+          GH_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: |
+          if [ -f "releases/$SLUG/cover.png" ]; then
+            gh release upload "$SLUG" "releases/$SLUG/cover.png" -R "$DATA_REPO" --clobber
+          fi
+          cd data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Published $SLUG" || exit 0
+          for i in 1 2 3 4 5; do
+            git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0
+            sleep 5
+          done
+          exit 1
