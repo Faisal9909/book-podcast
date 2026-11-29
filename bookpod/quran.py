@@ -1,5 +1,6 @@
 """Find a quoted verse in the mushaf, and give it back fully vowelled."""
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -91,7 +92,8 @@ class Mushaf:
 
 
 def same_vowels(a: str, b: str) -> bool:
-    return a.split() == b.split()
+    # canonical order: a shadda and its vowel may be stored either way round
+    return unicodedata.normalize("NFC", a).split() == unicodedata.normalize("NFC", b).split()
 
 
 def letters(text: str) -> str:

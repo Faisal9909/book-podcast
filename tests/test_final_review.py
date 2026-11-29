@@ -86,6 +86,24 @@ class VerseMatching(unittest.TestCase):
         self.assertEqual(len(found(book, "corrected")), 1)
 
 
+class MarkOrder(unittest.TestCase):
+    """Shadda and its vowel may be stored in either order; they look and sound the same."""
+
+    SHADDA_FIRST = "رَب" + chr(0x651) + chr(0x650)
+    VOWEL_FIRST = "رَب" + chr(0x650) + chr(0x651)
+
+    def test_two_orders_are_one_verse(self):
+        self.assertTrue(quran.same_vowels(self.SHADDA_FIRST, self.VOWEL_FIRST))
+
+    def test_other_vowel_is_not(self):
+        self.assertFalse(quran.same_vowels(self.SHADDA_FIRST, "رَب" + chr(0x651) + chr(0x64E)))
+
+    def test_tashkeel_gate_accepts_both(self):
+        book = chapter_book("قال", "قال ﴿" + self.SHADDA_FIRST + "﴾", "@@ فَصْل
+قَالَ ﴿" + self.VOWEL_FIRST + "﴾")
+        self.assertEqual(found(book, "tashkeel"), [])
+
+
 class VerseBrackets(unittest.TestCase):
     def test_unclosed_or_swapped_brackets(self):
         for text in ("قال ﴿الحمد لله رب الناس", "قال ﴾الحمد لله﴿", "قال ﴿الحمد ﴿لله﴾"):

@@ -231,7 +231,7 @@ def _tashkeel(book: Book, mushaf: Mushaf | None):
             where = f"فصل {n}، سطر {k}"
             if strip_diacritics(a).split() != strip_diacritics(b).split():
                 yield where, "نزع التشكيل لا يعيد النص المنطوق"
-            if verses_in(a) != verses_in(b):
+            if not same_vowels("﴾".join(verses_in(a)), "﴾".join(verses_in(b))):
                 yield where, "تشكيل آية تغيّر"
             bare = sum(
                 len(ARABIC_LETTERS.findall(w)) >= 3 and not MARK.search(w) for w in without_verses(b).split()
