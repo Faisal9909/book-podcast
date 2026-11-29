@@ -29,10 +29,10 @@ class LongRuns(unittest.TestCase):
     def test_word_fix_is_not_reported(self):
         self.assertEqual(long_runs("قال المولف في كتابه", "قال المؤلف في كتابه", page=1), [])
 
-    def test_long_replacement_is_both_dropped_and_added(self):
+    def test_comparable_replacement_is_garbled(self):
         ocr = "بداية أ1 ب2 ج3 د4 ه5 و6 نهاية"
         runs = long_runs(ocr, "بداية واحد اثنان ثلاثة أربعة خمسة ستة نهاية", page=3)
-        self.assertEqual([r.kind for r in runs], ["dropped", "added"])
+        self.assertEqual([r.kind for r in runs], ["garbled"])
 
     def test_garbled_ocr_of_the_same_words_is_not_reported(self):
         ocr = "بدایه المولف کتاه الاحلاق الفاصله عند العربت القدیمه نهاية"

@@ -1,4 +1,8 @@
-"""Which episodes the workflow records: python -m bookpod.todo DATA SLUG all|1,2 HAVE.txt"""
+"""Which episodes the workflow records, and what their files are called.
+
+python -m bookpod.todo list DATA SLUG all|1,2 HAVE.txt
+python -m bookpod.todo name DATA SLUG 1
+"""
 import json
 import sys
 from pathlib import Path
@@ -7,10 +11,13 @@ from .store import Book
 
 
 def missing(book: Book, wanted: str, have: list[str]) -> list[int]:
-    known = sorted(int(f.stem[2:]) for f in (book.dir / "episodes").glob("ep*.json"))
+    known = book.episode_numbers()
     if wanted.strip() == "all":
-        return [n for n in known if f"ep{n:02d}.mp3" not in have]
-    chosen = [int(n) for n in wanted.split(",") if n.strip()]
+        return [n for n in known if book.audio_name(n) not in have]
+    try:
+        chosen = [int(n) for n in wanted.split(",") if n.strip()]
+    except ValueError:
+        raise SystemExit("episodes are numbers separated by commas, or all") from None
     unknown = sorted(set(chosen) - set(known))
     if unknown:
         raise SystemExit(f"no such episode: {unknown}")
@@ -18,5 +25,9 @@ def missing(book: Book, wanted: str, have: list[str]) -> list[int]:
 
 
 if __name__ == "__main__":
-    data, slug, wanted, have = sys.argv[1:]
-    print(json.dumps(missing(Book.open(Path(data), slug), wanted, Path(have).read_text().split())))
+    command, data, slug, *rest = sys.argv[1:]
+    book = Book.open(Path(data), slug)
+    if command == "list":
+        print(json.dumps(missing(book, rest[0], Path(rest[1]).read_text().split())))
+    else:
+        print(book.audio_name(int(rest[0])))

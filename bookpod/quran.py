@@ -4,53 +4,98 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .compare import unify
-from .textnorm import words
+from .textnorm import strip_diacritics, words
 
 _QUOTED = re.compile(r"﴿([^﴾]*)﴾")
+_ELLIPSIS = re.compile(r"\.{2,}|…")
+UNMARKED = 6  # words in a row outside the brackets that make a verse
 
 
 def verses_in(text: str) -> list[str]:
-    return [v.strip() for v in _QUOTED.findall(text)]
+    """Every quoted piece in order; an ellipsis inside the brackets separates two pieces."""
+    return [part.strip() for quote in _QUOTED.findall(text) for part in _ELLIPSIS.split(quote) if part.strip()]
 
 
-def _keys(fragment: str) -> list[str]:
-    return [unify(w) for w in words(fragment) if not w.isdigit()]
+def without_verses(text: str) -> str:
+    return _QUOTED.sub(" ", text)
+
+
+def balanced(text: str) -> bool:
+    """Brackets open and close in turn."""
+    return re.sub(r"[^﴿﴾]", "", text) == "﴿﴾" * text.count("﴿")
+
+
+def _tokens(fragment: str) -> list[str]:
+    return [w for w in words(fragment) if not w.isdigit()]
+
+
+def _agrees(book: str, real: str) -> bool:
+    """Whether a printed word can be the mushaf's word: a bare alef stands for any hamza, ى and ي and
+    ة and ه interchange, but a written hamza is meant."""
+    if len(book) != len(real):
+        return False
+    return all(
+        b == r
+        or (b in "اٱ" and r in "اأإآٱ")
+        or {b, r} == {"ى", "ي"}
+        or {b, r} == {"ة", "ه"}
+        for b, r in zip(book, real)
+    )
 
 
 @dataclass
 class Mushaf:
     vowels: list[str] = field(default_factory=list)  # every word as printed
-    keys: list[str] = field(default_factory=list)
+    plain: list[str] = field(default_factory=list)  # without its marks
     refs: list[tuple[int, int]] = field(default_factory=list)  # (sura, aya) of each word
     starts: dict[str, list[int]] = field(default_factory=dict)
 
     def add(self, sura: int, aya: int, text: str) -> None:
         for word in text.split():
-            key = "".join(_keys(word))
-            if not key:  # a pause mark standing alone
+            plain = "".join(_tokens(word))
+            if not plain:  # a pause mark standing alone
                 continue
-            self.starts.setdefault(key, []).append(len(self.keys))
+            self.starts.setdefault(unify(plain), []).append(len(self.plain))
             self.vowels.append(word)
-            self.keys.append(key)
+            self.plain.append(plain)
             self.refs.append((sura, aya))
 
-    def _span(self, fragment: str) -> range | None:
-        wanted = _keys(fragment)
-        if not wanted:
-            return None
-        for at in self.starts.get(wanted[0], []):
-            if self.keys[at : at + len(wanted)] == wanted:
-                return range(at, at + len(wanted))
-        return None
+    def _spans(self, tokens: list[str]) -> list[range]:
+        found = []
+        for at in self.starts.get(unify(tokens[0]), []) if tokens else []:
+            real = self.plain[at : at + len(tokens)]
+            if len(real) == len(tokens) and all(map(_agrees, tokens, real)):
+                found.append(range(at, at + len(tokens)))
+        return found
 
     def find(self, fragment: str) -> list[tuple[int, int]]:
-        """Verses the fragment's words run through, in order; empty when it is not in the mushaf."""
-        span = self._span(fragment)
-        return list(dict.fromkeys(self.refs[i] for i in span)) if span else []
+        """Verses the fragment's first occurrence runs through; empty when it is not in the mushaf."""
+        spans = self._spans(_tokens(fragment))
+        return list(dict.fromkeys(self.refs[i] for i in spans[0])) if spans else []
+
+    def candidates(self, fragment: str) -> list[str]:
+        """Every different vowelled text the fragment can be."""
+        spans = self._spans(_tokens(fragment))
+        return list(dict.fromkeys(" ".join(self.vowels[i] for i in span) for span in spans))
 
     def vowelled(self, fragment: str) -> str | None:
-        span = self._span(fragment)
-        return " ".join(self.vowels[i] for i in span) if span else None
+        return next(iter(self.candidates(fragment)), None)
+
+    def unmarked(self, text: str) -> bool:
+        """Whether UNMARKED words in a row outside the brackets are the mushaf's."""
+        for piece in re.split(r"﴿[^﴾]*﴾", text):
+            tokens = _tokens(piece)
+            if any(self._spans(tokens[i : i + UNMARKED]) for i in range(len(tokens) - UNMARKED + 1)):
+                return True
+        return False
+
+
+def same_vowels(a: str, b: str) -> bool:
+    return a.split() == b.split()
+
+
+def letters(text: str) -> str:
+    return unify("".join(_tokens(strip_diacritics(text))))
 
 
 def load(path: Path) -> Mushaf:

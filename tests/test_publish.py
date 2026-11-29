@@ -23,8 +23,8 @@ class Voiced(unittest.TestCase):
     def book(self, done):
         book = new_book()
         for n in (1, 2):
-            write_json(book.dir / "episodes" / f"ep{n:02d}.json", {"n": n, "title": "ح", "paragraphs": []})
-        write_json(book.dir / "published.json", done)
+            write_json(book.dir / "episodes" / f"ep{n:03d}.json", {"n": n, "title": "ح", "paragraphs": []})
+        write_json(book.dir / "published.json", [book.audio_name(n) for n in done])
         return book
 
     def test_every_episode_published(self):

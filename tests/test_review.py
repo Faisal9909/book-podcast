@@ -47,9 +47,9 @@ class Review(unittest.TestCase):
         again = Book.open(book.root, book.slug)
         self.assertEqual(len(review.next_items(again)), 2)
 
-    def test_skip_all_records_what_was_not_reviewed(self):
+    def test_closing_unseen_records_what_was_not_reviewed(self):
         book = book_with_doubts(3)
-        review.skip_all(book)
+        review.close(book)
         self.assertEqual((review.next_items(book), review.unreviewed(book)), ([], 3))
         self.assertEqual(book.page(1), "كلام قبل كلمة1 وكلام بعد")
 

@@ -6,40 +6,71 @@ from difflib import SequenceMatcher
 from .textnorm import words
 
 SAME_TEXT = 0.6  # two runs this similar letter by letter are one text, read badly
+MOVED = 0.75  # a dropped run this similar to an added one only changed place
+COMPARABLE = 0.5  # a garbled run stands for a run at least this long, word for word
+NEGATIONS = {"لا", "لم", "لن", "ليس", "ليست", "غير", "ما", "الا", "دون"}
+
+_LETTERS = str.maketrans({"ى": "ي", "أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ی": "ي", "ک": "ك"})
 
 
 @dataclass
 class Run:
-    kind: str  # "dropped" or "added"
+    kind: str  # "dropped", "added", or "garbled": machine text standing where the page has other words
     words: list[str]
     page: int
 
 
-_UNIFY = str.maketrans({"ى": "ي", "أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ی": "ي", "ک": "ك"})
+def spelling_key(word: str) -> str:
+    return word.translate(_LETTERS)
 
 
 def unify(word: str) -> str:
-    return word.translate(_UNIFY)
+    return spelling_key(word).replace("ة", "ه")
+
+
+def alike(a: list[str], b: list[str]) -> float:
+    left, right = unify("".join(a)), unify("".join(b))
+    return SequenceMatcher(None, left, right, autojunk=False).ratio()
+
+
+def changes(old: str, new: str) -> list[tuple[list[str], list[str]]]:
+    """(words only in old, words that stand there in new), in order."""
+    a, b = words(old), words(new)
+    matcher = SequenceMatcher(None, [unify(w) for w in a], [unify(w) for w in b], autojunk=False)
+    return [(a[i1:i2], b[j1:j2]) for op, i1, i2, j1, j2 in matcher.get_opcodes() if op != "equal"]
 
 
 def long_runs(ocr: str, page_text: str, page: int, limit: int = 5) -> list[Run]:
-    """Runs longer than `limit` words that only one side has."""
-    a, b = words(ocr), words(page_text)
-    matcher = SequenceMatcher(None, [unify(w) for w in a], [unify(w) for w in b], autojunk=False)
-    runs = []
-    for op, i1, i2, j1, j2 in matcher.get_opcodes():
-        if op == "equal":
-            continue
-        gone, new = a[i1:i2], b[j1:j2]
+    """Runs longer than `limit` words that only one side has, and any negation lost on its own."""
+    dropped, added, garbled = [], [], []
+    for gone, new in changes(ocr, page_text):
         if gone and new:
-            left, right = (unify("".join(side)) for side in (gone, new))
-            if SequenceMatcher(None, left, right, autojunk=False).ratio() >= SAME_TEXT:
+            if alike(gone, new) >= SAME_TEXT:
                 continue
-        if len(gone) > limit:
-            runs.append(Run("dropped", gone, page))
+            if len(gone) > limit and COMPARABLE <= len(new) / len(gone) <= 1 / COMPARABLE:
+                garbled.append((gone, new))
+                continue
+        if len(gone) > limit or (not new and any(unify(w) in NEGATIONS for w in gone)):
+            dropped.append(gone)
         if len(new) > limit:
-            runs.append(Run("added", new, page))
-    return runs
+            added.append(new)
+    dropped, added = _without_moved(dropped, added)
+    pages = [Run("dropped", w, page) for w in dropped] + [Run("added", w, page) for w in added]
+    for gone, new in garbled:
+        pages.append(Run("garbled", new, page))
+    return pages
+
+
+def _without_moved(dropped: list[list[str]], added: list[list[str]]):
+    added = list(added)
+    kept = []
+    for gone in dropped:
+        match = next((new for new in added if alike(gone, new) >= MOVED), None)
+        if match is None:
+            kept.append(gone)
+        else:
+            added.remove(match)
+    return kept, added
 
 
 def spelling_variants(texts: dict[str, str], least: int = 3) -> dict[str, dict[str, int]]:
@@ -52,7 +83,7 @@ def spelling_variants(texts: dict[str, str], least: int = 3) -> dict[str, dict[s
     totals = {}
     for name, text in texts.items():
         for word in words(text):
-            key = unify(word)
+            key = spelling_key(word)
             per_file.setdefault(key, {}).setdefault(name, Counter())[word] += 1
             totals.setdefault(key, Counter())[word] += 1
     found = {}

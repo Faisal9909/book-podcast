@@ -33,14 +33,19 @@ jobs:
           repository: ${{ env.DATA_REPO }}
           token: ${{ secrets.DATA_TOKEN }}
           path: data
+          persist-credentials: false
       - id: list
         env:
           GH_TOKEN: ${{ secrets.DATA_TOKEN }}
         run: |
           [[ "$SLUG" =~ ^[a-z0-9-]+$ ]] || { echo "bad slug"; exit 1; }
-          gh release view "$SLUG" -R "$DATA_REPO" >/dev/null 2>&1 || gh release create "$SLUG" -R "$DATA_REPO" --title "$SLUG" --notes ""
-          gh release view "$SLUG" -R "$DATA_REPO" --json assets --jq '.assets[].name' > have.txt
-          echo "episodes=$(python3 -m bookpod.todo data "$SLUG" "$EPISODES" have.txt)" >> "$GITHUB_OUTPUT"
+          test -f data/feed_token || { echo "feed_token is not in the data repository"; exit 1; }
+          if ! gh release view "$SLUG" -R "$DATA_REPO" --json assets --jq '.assets[].name' > have.txt 2> err.txt; then
+            grep -q "release not found" err.txt || { echo "could not read the release"; exit 1; }
+            gh release create "$SLUG" -R "$DATA_REPO" --title "$SLUG" --notes "" > /dev/null
+          fi
+          episodes=$(python3 -m bookpod.todo list data "$SLUG" "$EPISODES" have.txt)
+          echo "episodes=$episodes" >> "$GITHUB_OUTPUT"
 
   voice:
     needs: plan
@@ -59,6 +64,7 @@ jobs:
           repository: ${{ env.DATA_REPO }}
           token: ${{ secrets.DATA_TOKEN }}
           path: data
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -89,7 +95,8 @@ jobs:
           COQUI_TOS_AGREED: "1"
           N: ${{ matrix.n }}
         run: |
-          ep=$(printf 'ep%02d' "$N")
+          name=$(python3 -m bookpod.todo name data "$SLUG" "$N")
+          ep=$(printf 'ep%03d' "$N")
           export VERSE_VOICE="$(python3 -c 'import json; print(json.load(open("config.json"))["verse_voice"])')"
           while true; do
             rc=0
@@ -97,16 +104,16 @@ jobs:
             [ "$rc" = 3 ] || break
           done
           [ "$rc" = 0 ]
-          ffmpeg -v error -y -i out.wav -ac 1 -ar 24000 -b:a 32k "$ep.mp3"
+          ffmpeg -v error -y -i out.wav -ac 1 -ar 24000 -b:a 32k "$name"
       - name: Keep in the private repository
         env:
           GH_TOKEN: ${{ secrets.DATA_TOKEN }}
           N: ${{ matrix.n }}
-        run: gh release upload "$SLUG" "$(printf 'ep%02d' "$N").mp3" -R "$DATA_REPO" --clobber
+        run: gh release upload "$SLUG" "$(python3 -m bookpod.todo name data "$SLUG" "$N")" -R "$DATA_REPO" --clobber
 
   publish:
     needs: [plan, voice]
-    if: always() && needs.plan.result == 'success'
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04
     concurrency:
       group: publish
@@ -128,7 +135,7 @@ jobs:
       - id: pages
         uses: actions/configure-pages@v5
       - name: Hide the secret path from the log
-        run: echo "::add-mask::$(python3 -c 'from bookpod.feed import token; print(token("data"))')"
+        run: echo "::add-mask::$(python3 -c 'from bookpod.feed import read_token; print(read_token("data"))')"
       - name: Fetch the audio of every book
         env:
           GH_TOKEN: ${{ secrets.DATA_TOKEN }}
@@ -136,8 +143,11 @@ jobs:
           for book in data/books/*/; do
             slug=$(basename "$book")
             mkdir -p "releases/$slug"
-            if gh release view "$slug" -R "$DATA_REPO" --json assets --jq '.assets | length' 2>/dev/null | grep -qv '^0$'; then
-              gh release download "$slug" -R "$DATA_REPO" -D "releases/$slug" --clobber
+            # A book with no release has no audio yet; any other failure must not drop its channel.
+            if count=$(gh release view "$slug" -R "$DATA_REPO" --json assets --jq '.assets | length' 2> err.txt); then
+              [ "$count" = 0 ] || gh release download "$slug" -R "$DATA_REPO" -D "releases/$slug" --clobber
+            else
+              grep -q "release not found" err.txt || { echo "could not read a release"; exit 1; }
             fi
           done
       - name: Build the site

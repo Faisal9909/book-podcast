@@ -1,6 +1,8 @@
 """One book's folder: what it is, how far it got, and its pages."""
+import hashlib
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,6 +14,7 @@ FOLDERS = ["ocr", "pages", "edits", "spoken", "tashkeel", "episodes"]
 
 def write_text(path: Path, text: str) -> None:
     """Replace the file in one move, so a cut session never leaves half of it."""
+    path.parent.mkdir(parents=True, exist_ok=True)  # Git does not keep empty folders
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(text, encoding="utf-8", newline="\n")
     os.replace(tmp, path)
@@ -33,6 +36,7 @@ class Book:
     author: str
     sha: str
     pages: int
+    source: str = ""
 
     @property
     def dir(self) -> Path:
@@ -41,19 +45,21 @@ class Book:
     # ---- opening
 
     @classmethod
-    def create(cls, root: Path, slug: str, title: str, author: str, sha: str, pages: int) -> "Book":
-        book = cls(Path(root), slug, title, author, sha, pages)
+    def create(cls, root: Path, slug: str, title: str, author: str, sha: str, pages: int, source: str = "") -> "Book":
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug):
+            raise ValueError("the slug is small Latin letters, digits and dashes")
+        book = cls(Path(root), slug, title, author, sha, pages, source)
         book.dir.mkdir(parents=True, exist_ok=False)
         for name in FOLDERS:
             (book.dir / name).mkdir()
-        write_json(book.dir / "book.json", {"title": title, "author": author, "sha": sha, "pages": pages})
+        write_json(book.dir / "book.json", {"title": title, "author": author, "sha": sha, "pages": pages, "source": source})
         book._save_status({"stage": STAGES[0], "pages_done": []})
         return book
 
     @classmethod
     def open(cls, root: Path, slug: str) -> "Book":
         info = json.loads((Path(root) / "books" / slug / "book.json").read_text(encoding="utf-8"))
-        return cls(Path(root), slug, info["title"], info["author"], info["sha"], info["pages"])
+        return cls(Path(root), slug, info["title"], info["author"], info["sha"], info["pages"], info.get("source", ""))
 
     @classmethod
     def for_file(cls, root: Path, sha: str) -> "Book | None":
@@ -123,7 +129,21 @@ class Book:
         return [n for n in range(1, self.pages + 1) if n not in done][:size]
 
     def chapters(self) -> list[Chapter]:
-        return parse([self.page(n) for n in self.pages_done()], self.title)
+        done = self.pages_done()
+        return parse([self.page(n) for n in done], self.title, done)
 
     def chapter_text(self, n: int) -> str:
         return self.chapters()[n - 1].text
+
+    # ---- episodes
+
+    def episode_file(self, n: int) -> Path:
+        return self.dir / "episodes" / f"ep{n:03d}.json"
+
+    def episode_numbers(self) -> list[int]:
+        return sorted(int(f.stem[2:]) for f in (self.dir / "episodes").glob("ep*.json"))
+
+    def audio_name(self, n: int) -> str:
+        """Named after the text too, so a recording of older text is never taken for this one."""
+        text = "\n".join(read_json(self.episode_file(n), {})["paragraphs"])
+        return f"ep{n:03d}-{hashlib.sha256(text.encode()).hexdigest()[:8]}.mp3"

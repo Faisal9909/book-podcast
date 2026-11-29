@@ -4,7 +4,18 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from .store import write_text
+
 WIDE = 1.15  # a scan wider than this times its height holds two pages
+
+
+DONE = "rendered"  # written last, with the number of images
+SIDE = 2400  # pixels; a longer side adds nothing a reader can use
+
+
+def rendered(images: Path) -> int:
+    f = Path(images) / DONE
+    return int(f.read_text()) if f.exists() else 0
 
 
 def sha256(path: Path) -> str:
@@ -32,14 +43,19 @@ def render(pdf: Path, out: Path, dpi: int = 200) -> int:
                     parts = [image.copy()]
             for part in parts:
                 count += 1
+                part.thumbnail((SIDE, SIDE))
                 part.save(out / f"{count:03d}.png")
+    (out / DONE).write_text(str(count))
     return count
 
 
-def read(images: Path, out: Path, lang: str = "ara") -> None:
-    """Machine reading of every page that has none yet."""
-    Path(out).mkdir(parents=True, exist_ok=True)
-    for image in sorted(Path(images).glob("*.png")):
-        target = Path(out) / image.stem
-        if not target.with_suffix(".txt").exists():
-            subprocess.run(["tesseract", str(image), str(target), "-l", lang], check=True, capture_output=True)
+def read(images: Path, out: Path, lang: str = "ara", limit: int | None = None) -> int:
+    """Machine reading of pages that have none yet, at most `limit`; returns how many remain."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    left = [i for i in sorted(Path(images).glob("*.png")) if not (out / f"{i.stem}.txt").exists()]
+    for image in left[:limit]:
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["tesseract", str(image), f"{tmp}/t", "-l", lang], check=True, capture_output=True)
+            write_text(out / f"{image.stem}.txt", Path(f"{tmp}/t.txt").read_text(encoding="utf-8"))
+    return len(left) - len(left[:limit])

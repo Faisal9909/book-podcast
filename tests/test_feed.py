@@ -17,9 +17,9 @@ def book_with_audio(sizes, slug="kitab"):
     book = new_book(slug=slug, title="كتاب & مثال")
     audio = Path(tempfile.mkdtemp())
     for n, size in enumerate(sizes, 1):
-        write_json(book.dir / "episodes" / f"ep{n:02d}.json", {"n": n, "title": f"فصل {n}", "paragraphs": [TEXT]})
+        write_json(book.dir / "episodes" / f"ep{n:03d}.json", {"n": n, "title": f"فصل {n}", "paragraphs": [TEXT]})
         if size:
-            (audio / f"ep{n:02d}.mp3").write_bytes(b"\0" * size)
+            (audio / book.audio_name(n)).write_bytes(b"\0" * size)
     return book, audio
 
 
@@ -54,8 +54,9 @@ class Feed(unittest.TestCase):
         self.assertEqual(channel(*book_with_audio([1])).find("title").text, "كتاب & مثال")
 
     def test_audio_address(self):
-        url = channel(*book_with_audio([1])).find("item/enclosure").get("url")
-        self.assertEqual(url, BASE + "/kitab/ep01.mp3")
+        book, audio = book_with_audio([1])
+        url = channel(book, audio).find("item/enclosure").get("url")
+        self.assertEqual(url, f"{BASE}/kitab/{book.audio_name(1)}")
 
     def test_channel_is_kept_out_of_directories(self):
         self.assertEqual(channel(*book_with_audio([1])).find(ITUNES + "block").text, "Yes")
@@ -74,10 +75,10 @@ class Site(unittest.TestCase):
         return book, out
 
     def test_layout(self):
-        _, out = self.build([10, 20])
+        book, out = self.build([10, 20])
         names = sorted(str(p.relative_to(out)).replace("\\", "/") for p in out.rglob("*") if p.is_file())
         self.assertEqual(names, ["index.html", "robots.txt", "tok/kitab.xml", "tok/kitab/cover.png",
-                                 "tok/kitab/ep01.mp3", "tok/kitab/ep02.mp3"])
+                                 f"tok/kitab/{book.audio_name(1)}", f"tok/kitab/{book.audio_name(2)}"])
 
     def test_front_page_does_not_show_the_secret(self):
         _, out = self.build([10])
@@ -85,7 +86,7 @@ class Site(unittest.TestCase):
 
     def test_published_list_is_written(self):
         book, _ = self.build([10, 0, 30])
-        self.assertEqual(feed.published(book), [1, 3])
+        self.assertEqual(feed.published(book), [book.audio_name(1), book.audio_name(3)])
 
     def test_site_over_limit_stops(self):
         with self.assertRaises(SystemExit):

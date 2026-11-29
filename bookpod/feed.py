@@ -27,12 +27,19 @@ def token(data: Path) -> str:
     return f.read_text(encoding="utf-8").strip()
 
 
+def read_token(data: Path) -> str:
+    """Publishing never makes a secret of its own: the link was already given out."""
+    if not (Path(data) / "feed_token").exists():
+        raise SystemExit("feed_token is not in the data repository")
+    return token(data)
+
+
 def recorded(book: Book, audio: Path) -> list[tuple[dict, Path]]:
     found = []
-    for f in sorted((book.dir / "episodes").glob("ep*.json")):
-        mp3 = Path(audio) / (f.stem + ".mp3")
+    for n in book.episode_numbers():
+        mp3 = Path(audio) / book.audio_name(n)
         if mp3.exists():
-            found.append((read_json(f, {}), mp3))
+            found.append((read_json(book.episode_file(n), {}), mp3))
     return found
 
 
@@ -70,7 +77,7 @@ def build_feed(book: Book, audio: Path, base_url: str) -> str:
 """
 
 
-def published(book: Book) -> list[int]:
+def published(book: Book) -> list[str]:
     return read_json(book.dir / "published.json", [])
 
 
@@ -109,9 +116,9 @@ def build_site(data: Path, releases: Path, out: Path, secret: str, site_url: str
         except Exception as exc:  # noqa: BLE001 - a channel without artwork still plays
             print(f"no cover: {type(exc).__name__}")
         write_text(home / f"{book.slug}.xml", build_feed(book, releases / book.slug, f"{site_url}/{secret}"))
-        write_json(book.dir / "published.json", [e["n"] for e, _ in episodes])
+        write_json(book.dir / "published.json", [mp3.name for _, mp3 in episodes])
 
 
 if __name__ == "__main__":
     data, releases, out, site_url = sys.argv[1:]
-    build_site(Path(data), Path(releases), Path(out), token(Path(data)), site_url.rstrip("/"))
+    build_site(Path(data), Path(releases), Path(out), read_token(Path(data)), site_url.rstrip("/"))
