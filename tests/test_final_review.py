@@ -99,8 +99,7 @@ class MarkOrder(unittest.TestCase):
         self.assertFalse(quran.same_vowels(self.SHADDA_FIRST, "رَب" + chr(0x651) + chr(0x64E)))
 
     def test_tashkeel_gate_accepts_both(self):
-        book = chapter_book("قال", "قال ﴿" + self.SHADDA_FIRST + "﴾", "@@ فَصْل
-قَالَ ﴿" + self.VOWEL_FIRST + "﴾")
+        book = chapter_book("قال", "قال ﴿" + self.SHADDA_FIRST + "﴾", "@@ فَصْل\nقَالَ ﴿" + self.VOWEL_FIRST + "﴾")
         self.assertEqual(found(book, "tashkeel"), [])
 
 
