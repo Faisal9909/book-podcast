@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
+from .chapters import from_lines
 from .compare import SAME_TEXT, Run, long_runs, spelling_variants, unify
 from .quran import Mushaf, verses_in
 from .review import DOUBT, plain
@@ -136,10 +137,14 @@ def _spoken(book: Book, mushaf: Mushaf | None):
         if spoken is None:
             yield where, "لا نص منطوق"
             continue
+        if not spoken.startswith("@@ "):
+            yield where, "عنوان الفصل ليس أول سطر"
+            continue
         left = len(UNSPOKEN.findall(spoken))
         if left:
             yield where, f"رموز لا تُنطق: {left}"
-        changed = _changed_words(chapter.text, spoken)
+        changed = _changed_words(f"{chapter.title}
+{chapter.text}", spoken)
         if changed:
             yield where, f"مواضع تغيّر لفظها: {changed}"
         wrong = sum(mushaf is None or mushaf.vowelled(v) != v for v in verses_in(spoken))
@@ -170,7 +175,7 @@ def _tashkeel(book: Book, mushaf: Mushaf | None):
 def vowelled_paragraphs(book: Book) -> list[str]:
     paragraphs = []
     for f in sorted((book.dir / "tashkeel").glob("ch*.md")):
-        paragraphs += [line.strip() for line in f.read_text(encoding="utf-8").splitlines() if line.strip()]
+        paragraphs += [p.text for p in from_lines(f.read_text(encoding="utf-8"))]
     return paragraphs
 
 

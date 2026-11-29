@@ -23,6 +23,19 @@ class Chapter:
         return "\n".join(p.text for p in self.paragraphs)
 
 
+def from_lines(text: str) -> list[Paragraph]:
+    """Spoken and vowelled files: one paragraph a line, the chapter's title first as "@@ "."""
+    paragraphs = []
+    for line in (raw.strip() for raw in text.splitlines()):
+        if line.startswith("@@ "):
+            paragraphs.append(Paragraph(line[3:].strip()))
+        elif line.startswith("@ "):
+            paragraphs.append(Paragraph(line[2:].strip(), subhead=True))
+        elif line:
+            paragraphs.append(Paragraph(line))
+    return paragraphs
+
+
 def parse(pages: list[str], book_title: str) -> list[Chapter]:
     chapters: list[Chapter] = []
     for page in pages:

@@ -109,8 +109,16 @@ class Spoken(unittest.TestCase):
     def book(self, source, spoken):
         book = one_page("@@ فصل\n\n" + source)
         if spoken is not None:
-            write_text(book.dir / "spoken" / "ch01.md", spoken)
+            write_text(book.dir / "spoken" / "ch01.md", "@@ فصل\n" + spoken)
         return book
+
+    def test_chapter_title_must_be_the_first_line(self):
+        book = self.book("قال المؤلف", None)
+        write_text(book.dir / "spoken" / "ch01.md", "قال المؤلف")
+        self.assertEqual(len(messages(book, "spoken")), 1)
+
+    def test_subheading_mark_is_not_a_word(self):
+        self.assertTrue(self.ok("@ عنوان\n\nنص الفقرة", "@ عنوان\nنص الفقرة"))
 
     def ok(self, source, spoken):
         return messages(self.book(source, spoken), "spoken") == []
@@ -180,7 +188,7 @@ class Tashkeel(unittest.TestCase):
 class Episodes(unittest.TestCase):
     def ok(self, paragraphs):
         book = one_page("@@ فصل\n\nأ")
-        write_text(book.dir / "tashkeel" / "ch01.md", "أَوَّل\nثَانِي\nثَالِث")
+        write_text(book.dir / "tashkeel" / "ch01.md", "@@ أَوَّل\n@ ثَانِي\n\nثَالِث")
         for n, part in enumerate(paragraphs, 1):
             write_json(book.dir / "episodes" / f"ep{n:02d}.json", {"n": n, "title": "ح", "paragraphs": part})
         return messages(book, "episodes") == []
@@ -238,6 +246,23 @@ class CommandLine(unittest.TestCase):
         self.run_main(book, "decide", book.slug, "1", "مشكوكةٌ")
         self.run_main(book, "review", book.slug, "--close")
         self.assertEqual(book.page(1), "كلمة مشكوكةٌ هنا")
+
+    def test_episodes_command_covers_the_whole_book(self):
+        book = one_page("@@ الأول\n\nأ")
+        write_text(book.dir / "tashkeel" / "ch01.md", "@@ الْأَوَّل\nفِقْرَة أُولَى\n@ عُنْوَان\nفِقْرَة ثَانِيَة")
+        for stage in ("ocr", "corrected", "reviewed", "spoken", "tashkeel"):
+            book.advance(stage)
+        self.run_main(book, "episodes", book.slug)
+        self.assertEqual(self.run_main(book, "check", book.slug)[0], 0)
+        first = json.loads((book.dir / "episodes" / "ep01.json").read_text(encoding="utf-8"))
+        self.assertEqual((first["title"], first["paragraphs"][0]), ("الأول", "الْأَوَّل"))
+
+    def test_episodes_command_replaces_older_ones(self):
+        book = one_page("@@ الأول\n\nأ")
+        write_text(book.dir / "tashkeel" / "ch01.md", "@@ الْأَوَّل\nفِقْرَة")
+        write_json(book.dir / "episodes" / "ep09.json", {"n": 9, "title": "قديم", "paragraphs": []})
+        self.run_main(book, "episodes", book.slug)
+        self.assertEqual([f.name for f in sorted((book.dir / "episodes").glob("*.json"))], ["ep01.json"])
 
     def test_status_names_stage_and_remaining_pages(self):
         book = new_book(pages=3)

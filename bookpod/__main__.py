@@ -6,11 +6,14 @@ import sys
 from pathlib import Path
 
 from . import pages, quran, review
-from .checks import gate
-from .store import STAGES, Book
+from .chapters import Chapter, from_lines
+from .checks import chapter_file, gate
+from .episodes import split
+from .store import STAGES, Book, read_json, write_json
 
 HERE = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("BOOKPOD_DATA") or HERE.parent / "book-podcast-data")
+CONFIG = HERE / "config.json"
 MUSHAF = HERE / "data" / "quran-simple.txt"
 
 
@@ -100,6 +103,21 @@ def cmd_decide(args) -> int:
     return 0
 
 
+def cmd_episodes(args) -> int:
+    book = Book.open(args.data, args.slug)
+    chapters = [
+        Chapter(chapter.title, from_lines(chapter_file(book, "tashkeel", n).read_text(encoding="utf-8")))
+        for n, chapter in enumerate(book.chapters(), 1)
+    ]
+    episodes = split(chapters, read_json(CONFIG, {})["words_per_minute"])
+    for old in (book.dir / "episodes").glob("ep*.json"):
+        old.unlink()
+    for e in episodes:
+        write_json(book.dir / "episodes" / f"ep{e.n:02d}.json", {"n": e.n, "title": e.title, "paragraphs": e.paragraphs})
+        print(f"{e.n}: {round(e.minutes)} دقيقة")
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="bookpod")
     p.add_argument("--data", type=Path, default=DATA)
@@ -120,6 +138,7 @@ def parser() -> argparse.ArgumentParser:
     command("check", cmd_check, slug)
     command("review", cmd_review, slug, (["--skip"], {"action": "store_true"}), (["--close"], {"action": "store_true"}))
     command("decide", cmd_decide, slug, (["n"], {"type": int}), (["decision"], {}))
+    command("episodes", cmd_episodes, slug)
     return p
 
 
