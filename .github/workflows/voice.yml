@@ -1,6 +1,6 @@
 # Records a book's episodes with Fasih, one machine each, and publishes the channel.
-# The book's text and audio stay in the private data repository: nothing here prints text or
-# uploads audio as a workflow artifact.
+# Books are on the books branch of this repository, and recordings are its releases, so the
+# workflow's own token is enough and there is no key to keep.
 name: voice
 run-name: voice ${{ inputs.slug }} ${{ inputs.episodes }}
 on:
@@ -13,12 +13,12 @@ on:
         description: "Episode numbers, e.g. 1,2,3, or all for those not recorded yet"
         default: all
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: voice-${{ inputs.slug }}
   cancel-in-progress: false
 env:
-  DATA_REPO: ${{ github.repository_owner }}/book-podcast-data
+  DATA_REPO: ${{ github.repository }}
   SLUG: ${{ inputs.slug }}
   EPISODES: ${{ inputs.episodes }}
 jobs:
@@ -30,16 +30,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          repository: ${{ env.DATA_REPO }}
-          token: ${{ secrets.DATA_TOKEN }}
+          ref: books
           path: data
           persist-credentials: false
       - id: list
         env:
-          GH_TOKEN: ${{ secrets.DATA_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$SLUG" =~ ^[a-z0-9-]+$ ]] || { echo "bad slug"; exit 1; }
-          test -f data/feed_token || { echo "feed_token is not in the data repository"; exit 1; }
+          test -f data/feed_token || { echo "feed_token is not on the books branch"; exit 1; }
           if ! gh release view "$SLUG" -R "$DATA_REPO" --json assets --jq '.assets[].name' > have.txt 2> err.txt; then
             grep -q "release not found" err.txt || { echo "could not read the release"; exit 1; }
             gh release create "$SLUG" -R "$DATA_REPO" --title "$SLUG" --notes "" > /dev/null
@@ -61,8 +60,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          repository: ${{ env.DATA_REPO }}
-          token: ${{ secrets.DATA_TOKEN }}
+          ref: books
           path: data
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -105,9 +103,9 @@ jobs:
           done
           [ "$rc" = 0 ]
           ffmpeg -v error -y -i out.wav -ac 1 -ar 24000 -b:a 32k "$name"
-      - name: Keep in the private repository
+      - name: Keep the recording
         env:
-          GH_TOKEN: ${{ secrets.DATA_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           N: ${{ matrix.n }}
         run: gh release upload "$SLUG" "$(python3 -m bookpod.todo name data "$SLUG" "$N")" -R "$DATA_REPO" --clobber
 
@@ -119,7 +117,7 @@ jobs:
       group: publish
       cancel-in-progress: false
     permissions:
-      contents: read
+      contents: write
       pages: write
       id-token: write
       actions: write
@@ -129,8 +127,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          repository: ${{ env.DATA_REPO }}
-          token: ${{ secrets.DATA_TOKEN }}
+          ref: books
           path: data
       - id: pages
         uses: actions/configure-pages@v5
@@ -138,7 +135,7 @@ jobs:
         run: echo "::add-mask::$(python3 -c 'from bookpod.feed import read_token; print(read_token("data"))')"
       - name: Fetch the audio of every book
         env:
-          GH_TOKEN: ${{ secrets.DATA_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           for book in data/books/*/; do
             slug=$(basename "$book")
@@ -173,7 +170,7 @@ jobs:
         run: python3 -m bookpod.probe _site "$SITE_URL"
       - name: Record what is published
         env:
-          GH_TOKEN: ${{ secrets.DATA_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ -f "releases/$SLUG/cover.png" ]; then
             gh release upload "$SLUG" "releases/$SLUG/cover.png" -R "$DATA_REPO" --clobber
@@ -184,7 +181,7 @@ jobs:
           git add -A
           git commit -q -m "Published $SLUG" || exit 0
           for i in 1 2 3 4 5; do
-            git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0
+            git pull -q --rebase origin books && git push -q origin HEAD:books && exit 0
             sleep 5
           done
           exit 1

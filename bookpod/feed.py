@@ -20,7 +20,7 @@ CREDIT = "قراءة آلية بصوت Fasih-TTS-V1 (NightPrince)، والآيا
 
 
 def token(data: Path) -> str:
-    """The secret part of every address; made once and kept in the private repository."""
+    """The part of every address that keeps it unlisted; made once and kept with the books."""
     f = Path(data) / "feed_token"
     if not f.exists():
         write_text(f, secrets.token_urlsafe(24))
@@ -30,7 +30,7 @@ def token(data: Path) -> str:
 def read_token(data: Path) -> str:
     """Publishing never makes a secret of its own: the link was already given out."""
     if not (Path(data) / "feed_token").exists():
-        raise SystemExit("feed_token is not in the data repository")
+        raise SystemExit("feed_token is not on the books branch")
     return token(data)
 
 

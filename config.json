@@ -2,5 +2,10 @@
  "words_per_minute": 85,
  "verse_voice": "ar-SA-HamedNeural",
  "fasih_commit": "c0cb81b7b2f24de008938d0639ee74248297e5bc",
- "weights_revision": "348f715a4fe52fd4dd39240f420ace2ea29150a3"
+ "weights_revision": "348f715a4fe52fd4dd39240f420ace2ea29150a3",
+ "mushaf": {
+  "source": "tanzil.net",
+  "edition": "Simple 1.1",
+  "sha256": "f3268cfe7a400add8a8024fe23368d66f58cc8baa51773fe94e323625c66344b"
+ }
 }

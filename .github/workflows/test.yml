@@ -1,6 +1,7 @@
 name: tests
 on:
   push:
+    branches-ignore: [books]
   pull_request:
 jobs:
   unit:

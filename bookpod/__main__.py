@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 from . import feed, pages, quran, review
@@ -17,6 +18,7 @@ from .textnorm import words
 
 HERE = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("BOOKPOD_DATA") or HERE.parent / "book-podcast-data")
+BOOKS_BRANCH = "books"  # of this repository, checked out beside it
 CODE_REPO = "Faisal9909/book-podcast"
 SITE = "faisal9909.github.io/book-podcast"
 CONFIG = HERE / "config.json"
@@ -24,8 +26,13 @@ MUSHAF = HERE / "data" / "quran-simple.txt"
 IMAGES = "/tmp/bookpod-images"
 
 
+@lru_cache
+def _mushaf(path: Path):
+    return quran.load(path)
+
+
 def load_mushaf():
-    return quran.load(MUSHAF) if MUSHAF.exists() else None
+    return _mushaf(MUSHAF) if MUSHAF.exists() else None
 
 
 def next_stage(book: Book) -> str | None:
@@ -177,12 +184,12 @@ def _git(data: Path, *args: str) -> str:
 
 
 def pushed(data: Path) -> bool:
-    """Whether GitHub has everything: nothing uncommitted, and the remote's main is this commit."""
+    """Whether GitHub has everything: nothing uncommitted, and the books branch there is this commit."""
     if _git(data, "status", "--porcelain"):
         return False
-    _git(data, "fetch", "-q", "origin", "main")
+    _git(data, "fetch", "-q", "origin", f"+{BOOKS_BRANCH}:refs/remotes/origin/{BOOKS_BRANCH}")
     head = _git(data, "rev-parse", "-q", "--verify", "HEAD")
-    return bool(head) and head == _git(data, "rev-parse", "-q", "--verify", "origin/main")
+    return bool(head) and head == _git(data, "rev-parse", "-q", "--verify", f"origin/{BOOKS_BRANCH}")
 
 
 def cmd_voice(args) -> int:
@@ -191,7 +198,7 @@ def cmd_voice(args) -> int:
         print(f"المرحلة الآن {book.stage}، والتسجيل بعد episodes")
         return 1
     if not pushed(args.data):
-        print("تغييرات الكتاب لم تُدفع إلى main")
+        print(f"تغييرات الكتاب لم تُدفع إلى فرع {BOOKS_BRANCH}")
         return 1
     if not shutil.which("gh"):
         print(f"لم يبدأ التسجيل. شغّل voice.yml على main في {CODE_REPO}: slug={book.slug} episodes={args.episodes}")
