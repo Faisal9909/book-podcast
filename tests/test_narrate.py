@@ -26,6 +26,10 @@ class Pieces(unittest.TestCase):
     def test_punctuation_alone_is_dropped(self):
         self.assertEqual(len(pieces(["﴿الْحَمْدُ لِلَّهِ﴾.", "***"])), 1)
 
+    def test_marks_left_by_a_verse_or_stuck_to_the_next_word_are_put_right(self):
+        got = [t for k, t, _ in pieces(["قَالَ :هَذَا ﴿الْحَمْدُ لِلَّهِ﴾، الْفَاتِحَةُ"]) if k == "prose"]
+        self.assertEqual(got, ["قَالَ: هَذَا.", "الْفَاتِحَةُ."])
+
     def test_requests_hold_every_prose_piece_once_and_stay_small(self):
         plan = pieces(["كلمة " * 40, "﴿الْحَمْدُ لِلَّهِ﴾", "كلمة " * 40, "كلمة " * 40])
         groups = requests(plan, 420)

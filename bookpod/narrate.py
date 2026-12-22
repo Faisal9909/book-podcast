@@ -37,6 +37,7 @@ TRIES = 4
 LOUD = 0.1  # the level every piece is brought to
 PAUSE = {"verse": 0.45, "paragraph": 0.8}
 _VERSE = re.compile(r"﴿([^﴾]*)﴾")
+_MISPLACED = re.compile(r"\s+([:،؛])(?=\S)")  # a mark that stuck to the word after it
 
 
 class DayIsOver(RuntimeError):
@@ -56,7 +57,7 @@ def pieces(paragraphs: list[str]) -> list[tuple[str, str, str]]:
             if k % 2:
                 here += [("verse", v.strip()) for v in _ELLIPSIS.split(part) if words(v)]
             elif words(part):
-                part = part.strip()
+                part = _MISPLACED.sub(r"\1 ", part.strip().lstrip(".،؛: "))
                 here.append(("prose", part if part[-1] in ".؟!؛:،…" else part + "."))
         out += [(kind, text, "paragraph" if n == len(here) - 1 else "verse") for n, (kind, text) in enumerate(here)]
     return out

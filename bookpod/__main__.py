@@ -200,11 +200,12 @@ def cmd_voice(args) -> int:
     if not pushed(args.data):
         print(f"تغييرات الكتاب لم تُدفع إلى فرع {BOOKS_BRANCH}")
         return 1
+    workflow = "narrate.yml" if book.voice else "voice.yml"
     if not shutil.which("gh"):
-        print(f"لم يبدأ التسجيل. شغّل voice.yml على main في {CODE_REPO}: slug={book.slug} episodes={args.episodes}")
+        print(f"لم يبدأ التسجيل. شغّل {workflow} على main في {CODE_REPO}: slug={book.slug} episodes={args.episodes}")
         return 3
     inputs = ["-f", f"slug={book.slug}", "-f", f"episodes={args.episodes}"]
-    return subprocess.run(["gh", "workflow", "run", "voice.yml", "-R", CODE_REPO, "--ref", "main", *inputs]).returncode
+    return subprocess.run(["gh", "workflow", "run", workflow, "-R", CODE_REPO, "--ref", "main", *inputs]).returncode
 
 
 def cmd_link(args) -> int:
