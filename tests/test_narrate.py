@@ -89,6 +89,28 @@ class Limits(unittest.TestCase):
         self.assertIn("free tier", out.getvalue())
 
 
+    def test_an_answer_without_audio_says_why_and_stops_early(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        from bookpod.narrate import gemini
+
+        answers = []
+
+        def answer(*a, **k):
+            answers.append(1)
+            return io.BytesIO(b'{"candidates": [{"finishReason": "OTHER"}]}')
+
+        out = io.StringIO()
+        with mock.patch("urllib.request.urlopen", side_effect=answer), redirect_stdout(out):
+            with self.assertRaises(NotRight):
+                gemini("k", "m", "v", sleep=lambda s: None)(TEXT)
+        self.assertIn("OTHER", out.getvalue())
+        self.assertNotIn("هذا", out.getvalue())
+        self.assertEqual(len(answers), 3)
+
+
 class Narrate(unittest.TestCase):
     def setUp(self):
         self.calls = 0

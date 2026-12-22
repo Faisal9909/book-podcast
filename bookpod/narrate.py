@@ -97,7 +97,7 @@ def gemini(key: str, model: str, voice: str, sleep=time.sleep):
                 "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}},
             },
         }).encode()
-        silent = 0
+        silent = empty = 0
         for attempt in range(8):
             request = urllib.request.Request(API.format(model=model), data=body, headers={
                 "Content-Type": "application/json", "x-goog-api-key": key})
@@ -108,9 +108,17 @@ def gemini(key: str, model: str, voice: str, sleep=time.sleep):
                     if "inlineData" in part:
                         raw = base64.b64decode(part["inlineData"]["data"])
                         return np.frombuffer(raw, "<i2").astype(np.float32) / 32768
-                sleep(5)  # it sometimes answers without audio
+                first = (found.get("candidates") or [{}])[0]
+                print("no audio:", first.get("finishReason"), found.get("promptFeedback", {}).get("blockReason"),
+                      [sorted(p) for p in first.get("content", {}).get("parts", [])], found.get("usageMetadata"), flush=True)
+                empty += 1
+                if empty == 3:
+                    raise NotRight("no audio in 3 answers")
+                sleep(5)
             except urllib.error.HTTPError as exc:
                 error = exc.read().decode(errors="replace")
+                print("answered", exc.code, re.findall(r'"(?:status|quotaId|quotaValue|retryDelay)":\s*"([^"]*)"', error),
+                      flush=True)
                 if exc.code == 429 and re.search("free_?tier", error, re.I):
                     print("the key is on the free tier", flush=True)
                 if exc.code == 429 and re.search("PerDay|per day", error):
