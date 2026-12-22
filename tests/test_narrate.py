@@ -140,7 +140,7 @@ class Narrate(unittest.TestCase):
                 raise Blocked("SAFETY")
             return np.full(6 * RATE, 0.2, np.float32)
 
-        record([TEXT, TEXT], say, lambda w: heard(TEXT), None, Path(tempfile.mkdtemp()))
+        record([TEXT, TEXT + "!"], say, lambda w: heard(TEXT), None, Path(tempfile.mkdtemp()))
         self.assertEqual(asked, [2, 1, 1])
 
     def test_verse_comes_from_the_reciter_and_pieces_are_kept(self):
