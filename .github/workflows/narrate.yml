@@ -2,8 +2,12 @@
 # Needs the secret GEMINI_API_KEY. A run that meets the day's limit publishes what it finished,
 # keeps its pieces, and goes on from there when it is started again.
 name: narrate
-run-name: narrate ${{ inputs.slug }} ${{ inputs.episodes }}
+run-name: narrate ${{ inputs.slug || 'mukhadaat' }} ${{ inputs.episodes || 'all' }}
 on:
+  # A free key has ten requests a day, given back at midnight Pacific time (08:00 UTC in winter).
+  # When every episode of the scheduled book is recorded, the run stops after a few seconds.
+  schedule:
+    - cron: "20 8 * * *"
   workflow_dispatch:
     inputs:
       slug:
@@ -15,16 +19,18 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: voice-${{ inputs.slug }}
+  group: voice-${{ inputs.slug || 'mukhadaat' }}
   cancel-in-progress: false
 env:
   DATA_REPO: ${{ github.repository }}
-  SLUG: ${{ inputs.slug }}
-  EPISODES: ${{ inputs.episodes }}
+  SLUG: ${{ inputs.slug || 'mukhadaat' }}
+  EPISODES: ${{ inputs.episodes || 'all' }}
 jobs:
   record:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
+    outputs:
+      new: ${{ steps.keep.outputs.new }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -43,33 +49,44 @@ jobs:
         run: |
           [[ "$SLUG" =~ ^[a-z0-9-]+$ ]] || { echo "bad slug"; exit 1; }
           [ -n "$GEMINI_API_KEY" ] || { echo "the secret GEMINI_API_KEY is missing"; exit 1; }
+      - name: What is left
+        id: left
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$SLUG" -R "$DATA_REPO" --json assets --jq '.assets[].name' > have.txt
+          left=$(python -m bookpod.todo list books-data "$SLUG" "$EPISODES" have.txt)
+          echo "left: $left"
+          echo "episodes=$left" >> "$GITHUB_OUTPUT"
       - name: Install
+        if: steps.left.outputs.episodes != '[]'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           pip install -q -r narrate-requirements.txt
       - uses: actions/cache/restore@v4
+        if: steps.left.outputs.episodes != '[]'
         with:
           path: |
             parts
             ~/.cache/huggingface
-          key: narrate-${{ inputs.slug }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: narrate-${{ inputs.slug }}-
+          key: narrate-${{ inputs.slug || 'mukhadaat' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: narrate-${{ inputs.slug || 'mukhadaat' }}-
       - name: Record
+        if: steps.left.outputs.episodes != '[]'
         env:
-          GH_TOKEN: ${{ github.token }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          gh release view "$SLUG" -R "$DATA_REPO" --json assets --jq '.assets[].name' > have.txt
           timeout 320m python -m bookpod.narrate books-data "$SLUG" "$EPISODES" have.txt parts out || rc=$?
           [ "${rc:-0}" = 0 ] || [ "$rc" = 124 ]
       - uses: actions/cache/save@v4
-        if: always()
+        if: always() && steps.left.outputs.episodes != '[]'
         with:
           path: |
             parts
             ~/.cache/huggingface
-          key: narrate-${{ inputs.slug }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: narrate-${{ inputs.slug || 'mukhadaat' }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Keep the recordings
+        id: keep
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,10 +94,11 @@ jobs:
           shopt -s nullglob
           files=(out/ep*.mp3)
           [ ${#files[@]} = 0 ] || gh release upload "$SLUG" "${files[@]}" -R "$DATA_REPO" --clobber
+          echo "new=${#files[@]}" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: record
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.record.outputs.new != '' && needs.record.outputs.new != '0' }}
     permissions:
       contents: write
       pages: write
@@ -88,4 +106,4 @@ jobs:
       actions: write
     uses: ./.github/workflows/publish.yml
     with:
-      slug: ${{ inputs.slug }}
+      slug: ${{ inputs.slug || 'mukhadaat' }}

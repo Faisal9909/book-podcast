@@ -143,6 +143,25 @@ class Narrate(unittest.TestCase):
         record([TEXT, TEXT + "!"], say, lambda w: heard(TEXT), None, Path(tempfile.mkdtemp()))
         self.assertEqual(asked, [2, 1, 1])
 
+    def test_a_passage_stopped_for_good_is_not_asked_for_every_day(self):
+        from bookpod.narrate import Blocked
+
+        asked, folder = [], Path(tempfile.mkdtemp())
+
+        def say(text):
+            asked.append(1)
+            raise Blocked("SAFETY")
+
+        for _ in range(2):
+            with self.assertRaises(Blocked):
+                record([TEXT], say, lambda w: heard(TEXT), None, folder)
+        self.assertEqual(len(asked), 1)
+
+    def test_episodes_that_failed_before_wait_for_the_others(self):
+        from bookpod.narrate import in_turn
+
+        self.assertEqual(in_turn([1, 2, 3], {"1": 2, "3": 1}), [2, 3, 1])
+
     def test_verse_comes_from_the_reciter_and_pieces_are_kept(self):
         recited, folder = [], Path(tempfile.mkdtemp())
 

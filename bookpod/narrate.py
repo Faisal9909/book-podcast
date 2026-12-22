@@ -32,7 +32,7 @@ from .voice import RATE
 
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 STYLE = "Read as a calm, warm Arabic audiobook narrator in clear Modern Standard Arabic, unhurried:"
-SIZE = 1400  # letters in a request; a longer one drifts away from the voice
+SIZE = 2000  # letters in a request: a free key has ten a day, and a longer one drifts away from the voice
 TRIES = 4
 LOUD = 0.1  # the level every piece is brought to
 PAUSE = {"verse": 0.45, "paragraph": 0.8}
@@ -176,6 +176,9 @@ def record(paragraphs: list[str], say, hear, recite, parts: Path, salt: str = ""
         if halves.exists():
             todo[:0] = [group[: len(group) // 2], group[len(group) // 2 :]]
             continue
+        blocked = file.with_suffix(".blocked")
+        if blocked.exists():
+            raise Blocked("the filter stopped it on an earlier day")
         if file.exists():
             with np.load(file) as kept:
                 said = [kept[f"r{k}"] for k in range(len(runs))]
@@ -184,6 +187,7 @@ def record(paragraphs: list[str], say, hear, recite, parts: Path, salt: str = ""
                 said = narrate(runs, say, hear)
             except Blocked:
                 if len(group) == 1:
+                    blocked.touch()
                     raise
                 halves.touch()
                 todo[:0] = [group[: len(group) // 2], group[len(group) // 2 :]]
@@ -199,6 +203,11 @@ def record(paragraphs: list[str], say, hear, recite, parts: Path, salt: str = ""
     return np.concatenate(out)
 
 
+def in_turn(episodes: list[int], failures: dict[str, int]) -> list[int]:
+    """Episodes that failed before come last, so they do not eat every day's requests."""
+    return sorted(episodes, key=lambda n: (failures.get(str(n), 0), n))
+
+
 def main(argv: list[str]) -> int:
     import soundfile
 
@@ -210,8 +219,9 @@ def main(argv: list[str]) -> int:
     say = gemini(os.environ["GEMINI_API_KEY"], config["model"], config["voice"])
     hear = whisper()
     Path(out).mkdir(parents=True, exist_ok=True)
-    failed = []
-    for n in missing(book, wanted, Path(have).read_text().split()):
+    tally = Path(parts) / "failures.json"
+    failures = read_json(tally, {})
+    for n in in_turn(missing(book, wanted, Path(have).read_text().split()), failures):
         try:
             wave = record(read_json(book.episode_file(n), {})["paragraphs"], say, hear, recite, Path(parts) / "said",
                           f"{config['model']}|{config['voice']}")
@@ -220,7 +230,8 @@ def main(argv: list[str]) -> int:
             break
         except NotRight as exc:
             print(f"episode {n} was left out: {exc}", flush=True)
-            failed.append(n)
+            failures[str(n)] = failures.get(str(n), 0) + 1
+            write_text(tally, json.dumps(failures))
             continue
         raw = Path(out) / "episode.wav"
         soundfile.write(raw, wave, RATE)
@@ -228,7 +239,6 @@ def main(argv: list[str]) -> int:
                         Path(out) / book.audio_name(n)], check=True)
         raw.unlink()
         print(f"episode {n}: {len(wave) / RATE / 60:.1f} minutes", flush=True)
-    write_text(Path(out) / "failed.txt", " ".join(map(str, failed)))
     return 0
 
 
