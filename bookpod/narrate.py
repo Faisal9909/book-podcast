@@ -48,6 +48,10 @@ class NotRight(RuntimeError):
     pass
 
 
+class Blocked(NotRight):
+    """Gemini's filter stopped the passage. It mistakes talk of disbelief and sin for harm."""
+
+
 def pieces(paragraphs: list[str]) -> list[tuple[str, str, str]]:
     """(kind, text, the pause after it) in order; kind is "prose" or "verse"."""
     out = []
@@ -92,6 +96,8 @@ def gemini(key: str, model: str, voice: str, sleep=time.sleep):
     def say(text: str) -> np.ndarray:
         body = json.dumps({
             "contents": [{"parts": [{"text": f"{STYLE}\n\n{text}"}]}],
+            "safetySettings": [{"category": f"HARM_CATEGORY_{c}", "threshold": "BLOCK_NONE"} for c in (
+                "HARASSMENT", "HATE_SPEECH", "SEXUALLY_EXPLICIT", "DANGEROUS_CONTENT")],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}},
@@ -111,6 +117,8 @@ def gemini(key: str, model: str, voice: str, sleep=time.sleep):
                 first = (found.get("candidates") or [{}])[0]
                 print("no audio:", first.get("finishReason"), found.get("promptFeedback", {}).get("blockReason"),
                       [sorted(p) for p in first.get("content", {}).get("parts", [])], found.get("usageMetadata"), flush=True)
+                if first.get("finishReason") == "SAFETY" or found.get("promptFeedback", {}).get("blockReason"):
+                    raise Blocked("the filter stopped it")
                 empty += 1
                 if empty == 3:
                     raise NotRight("no audio in 3 answers")
@@ -159,14 +167,27 @@ def record(paragraphs: list[str], say, hear, recite, parts: Path, salt: str = ""
     parts.mkdir(parents=True, exist_ok=True)
     plan = pieces(paragraphs)
     waves: dict[int, np.ndarray] = {}
-    for group in requests(plan):
+    todo = requests(plan)
+    while todo:
+        group = todo.pop(0)
         runs = [plan[i][1] for i in group]
         file = parts / (hashlib.sha256("\n".join([salt, *runs]).encode()).hexdigest()[:20] + ".npz")
+        halves = file.with_suffix(".halves")  # a request already known to be stopped is not spent again
+        if halves.exists():
+            todo[:0] = [group[: len(group) // 2], group[len(group) // 2 :]]
+            continue
         if file.exists():
             with np.load(file) as kept:
                 said = [kept[f"r{k}"] for k in range(len(runs))]
         else:
-            said = narrate(runs, say, hear)
+            try:
+                said = narrate(runs, say, hear)
+            except Blocked:
+                if len(group) == 1:
+                    raise
+                halves.touch()
+                todo[:0] = [group[: len(group) // 2], group[len(group) // 2 :]]
+                continue
             tmp = file.with_suffix(".tmp.npz")
             np.savez(tmp, **{f"r{k}": w for k, w in enumerate(said)})
             os.replace(tmp, file)

@@ -129,6 +129,20 @@ class Narrate(unittest.TestCase):
             narrate([TEXT], self.say, lambda w: heard("هذا"))
         self.assertNotIn("هذا", str(caught.exception))
 
+    def test_a_passage_the_filter_stops_is_said_in_halves(self):
+        from bookpod.narrate import Blocked
+
+        asked = []
+
+        def say(text):
+            asked.append(len(text.split("\n\n")))
+            if asked[-1] > 1:
+                raise Blocked("SAFETY")
+            return np.full(6 * RATE, 0.2, np.float32)
+
+        record([TEXT, TEXT], say, lambda w: heard(TEXT), None, Path(tempfile.mkdtemp()))
+        self.assertEqual(asked, [2, 1, 1])
+
     def test_verse_comes_from_the_reciter_and_pieces_are_kept(self):
         recited, folder = [], Path(tempfile.mkdtemp())
 
