@@ -37,6 +37,7 @@ class Book:
     sha: str
     pages: int
     source: str = ""
+    voice: str = ""  # who reads it; empty is Fasih
 
     @property
     def dir(self) -> Path:
@@ -59,7 +60,8 @@ class Book:
     @classmethod
     def open(cls, root: Path, slug: str) -> "Book":
         info = json.loads((Path(root) / "books" / slug / "book.json").read_text(encoding="utf-8"))
-        return cls(Path(root), slug, info["title"], info["author"], info["sha"], info["pages"], info.get("source", ""))
+        return cls(Path(root), slug, info["title"], info["author"], info["sha"], info["pages"], info.get("source", ""),
+                   info.get("voice", ""))
 
     @classmethod
     def for_file(cls, root: Path, sha: str) -> "Book | None":
@@ -145,5 +147,13 @@ class Book:
 
     def audio_name(self, n: int) -> str:
         """Named after the text too, so a recording of older text is never taken for this one."""
+        return self._audio_name(n, self.voice)
+
+    def first_audio_name(self, n: int) -> str:
+        """What the episode was called before the book was given another voice."""
+        return self._audio_name(n, "")
+
+    def _audio_name(self, n: int, voice: str) -> str:
         text = "\n".join(read_json(self.episode_file(n), {})["paragraphs"])
+        text += f"\n{voice}" if voice else ""
         return f"ep{n:03d}-{hashlib.sha256(text.encode()).hexdigest()[:8]}.mp3"

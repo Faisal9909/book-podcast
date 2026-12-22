@@ -1,0 +1,204 @@
+"""Record a book with a Gemini voice, its verses from a reciter:
+
+python -m bookpod.narrate DATA SLUG EPISODES HAVE.txt PARTS OUT
+
+A request covers many paragraphs, because Google counts requests by the day. The prose between verses
+is sent together and cut apart again afterwards. Everything recorded is heard back and compared with
+the text. Finished pieces stay in PARTS, so a run that meets the day's limit goes on the next time.
+Nothing printed holds book text.
+"""
+import base64
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+
+from .listen import boundaries, faults, split, whisper
+from .quran import _ELLIPSIS, load
+from .reciter import open_reciter
+from .store import Book, read_json, write_text
+from .synth import trim
+from .textnorm import strip_diacritics, words
+from .todo import missing
+from .voice import RATE
+
+API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+STYLE = "Read as a calm, warm Arabic audiobook narrator in clear Modern Standard Arabic, unhurried:"
+SIZE = 1400  # letters in a request; a longer one drifts away from the voice
+TRIES = 4
+LOUD = 0.1  # the level every piece is brought to
+PAUSE = {"verse": 0.45, "paragraph": 0.8}
+_VERSE = re.compile(r"﴿([^﴾]*)﴾")
+
+
+class DayIsOver(RuntimeError):
+    """The key's requests for today are used up."""
+
+
+class NotRight(RuntimeError):
+    pass
+
+
+def pieces(paragraphs: list[str]) -> list[tuple[str, str, str]]:
+    """(kind, text, the pause after it) in order; kind is "prose" or "verse"."""
+    out = []
+    for line in (raw.strip() for p in paragraphs for raw in p.splitlines()):
+        here = []
+        for k, part in enumerate(_VERSE.split(line)):
+            if k % 2:
+                here += [("verse", v.strip()) for v in _ELLIPSIS.split(part) if words(v)]
+            elif words(part):
+                part = part.strip()
+                here.append(("prose", part if part[-1] in ".؟!؛:،…" else part + "."))
+        out += [(kind, text, "paragraph" if n == len(here) - 1 else "verse") for n, (kind, text) in enumerate(here)]
+    return out
+
+
+def requests(parts: list[tuple[str, str, str]], size: int = SIZE) -> list[list[int]]:
+    """Which prose pieces are said together, by their numbers."""
+    groups, letters = [], 0
+    for i, (kind, text, _) in enumerate(parts):
+        if kind != "prose":
+            continue
+        length = len(strip_diacritics(text))
+        if groups and letters + length <= size:
+            groups[-1].append(i)
+            letters += length
+        else:
+            groups.append([i])
+            letters = length
+    return groups
+
+
+def level(wave: np.ndarray) -> np.ndarray:
+    """One loudness for the narrator and the reciter, whatever each recording's own."""
+    power = np.square(wave[np.abs(wave) > 0.01])
+    if not len(power):
+        return wave
+    gain = LOUD / float(np.sqrt(power.mean()))
+    return wave * min(gain, 0.97 / float(np.abs(wave).max()))
+
+
+def gemini(key: str, model: str, voice: str, sleep=time.sleep):
+    def say(text: str) -> np.ndarray:
+        body = json.dumps({
+            "contents": [{"parts": [{"text": f"{STYLE}\n\n{text}"}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}},
+            },
+        }).encode()
+        silent = 0
+        for attempt in range(8):
+            request = urllib.request.Request(API.format(model=model), data=body, headers={
+                "Content-Type": "application/json", "x-goog-api-key": key})
+            try:
+                with urllib.request.urlopen(request, timeout=240) as answer:
+                    found = json.load(answer)
+                for part in (found.get("candidates") or [{}])[0].get("content", {}).get("parts", []):
+                    if "inlineData" in part:
+                        raw = base64.b64decode(part["inlineData"]["data"])
+                        return np.frombuffer(raw, "<i2").astype(np.float32) / 32768
+                sleep(5)  # it sometimes answers without audio
+            except urllib.error.HTTPError as exc:
+                error = exc.read().decode(errors="replace")
+                if exc.code == 429 and re.search("PerDay|per day", error):
+                    raise DayIsOver from None
+                if exc.code not in (429, 500, 502, 503, 504):
+                    reason = re.search(r'"status":\s*"(\w+)"', error)
+                    raise SystemExit(f"Gemini refused: {exc.code} {reason.group(1) if reason else ''}") from None
+                wait = re.search(r'"retryDelay":\s*"(\d+)', error)
+                sleep(int(wait.group(1)) + 2 if wait else 20 * (attempt + 1))
+            except (TimeoutError, urllib.error.URLError):
+                silent += 1  # past the day's limit a free key is left waiting instead of refused
+                if silent == 3:
+                    raise DayIsOver from None
+        raise NotRight("no audio after 8 requests")
+
+    return say
+
+
+def narrate(runs: list[str], say, hear, tries: int = TRIES) -> list[np.ndarray]:
+    """The runs said in one request, each as its own wave."""
+    why = []
+    for _ in range(tries):
+        wave = say("\n\n".join(runs))
+        heard = hear(wave)
+        why = faults(" ".join(runs), heard)
+        if why:
+            continue
+        gaps = boundaries(runs, heard)
+        if gaps is None:
+            why = ["an edge was not heard"]
+            continue
+        return [trim(w) for w in split(level(wave), gaps)]
+    raise NotRight(", ".join(why))
+
+
+def record(paragraphs: list[str], say, hear, recite, parts: Path, salt: str = "") -> np.ndarray:
+    parts = Path(parts)
+    parts.mkdir(parents=True, exist_ok=True)
+    plan = pieces(paragraphs)
+    waves: dict[int, np.ndarray] = {}
+    for group in requests(plan):
+        runs = [plan[i][1] for i in group]
+        file = parts / (hashlib.sha256("\n".join([salt, *runs]).encode()).hexdigest()[:20] + ".npz")
+        if file.exists():
+            with np.load(file) as kept:
+                said = [kept[f"r{k}"] for k in range(len(runs))]
+        else:
+            said = narrate(runs, say, hear)
+            tmp = file.with_suffix(".tmp.npz")
+            np.savez(tmp, **{f"r{k}": w for k, w in enumerate(said)})
+            os.replace(tmp, file)
+        waves.update(zip(group, said))
+    out = []
+    for i, (kind, text, pause) in enumerate(plan):
+        out += [waves[i] if kind == "prose" else level(trim(recite(text))),
+                np.zeros(int(RATE * PAUSE[pause]), np.float32)]
+    return np.concatenate(out)
+
+
+def main(argv: list[str]) -> int:
+    import soundfile
+
+    data, slug, wanted, have, parts, out = argv
+    here = Path(__file__).resolve().parent.parent
+    config = json.loads((here / "config.json").read_text(encoding="utf-8"))["gemini"]
+    book = Book.open(Path(data), slug)
+    recite = open_reciter(config["reciter"], load(here / "data/quran-simple.txt"), Path(parts) / "quran")
+    say = gemini(os.environ["GEMINI_API_KEY"], config["model"], config["voice"])
+    hear = whisper()
+    Path(out).mkdir(parents=True, exist_ok=True)
+    failed = []
+    for n in missing(book, wanted, Path(have).read_text().split()):
+        try:
+            wave = record(read_json(book.episode_file(n), {})["paragraphs"], say, hear, recite, Path(parts) / "said",
+                          f"{config['model']}|{config['voice']}")
+        except DayIsOver:
+            print(f"today's requests ended at episode {n}; run again tomorrow", flush=True)
+            break
+        except NotRight as exc:
+            print(f"episode {n} was left out: {exc}", flush=True)
+            failed.append(n)
+            continue
+        raw = Path(out) / "episode.wav"
+        soundfile.write(raw, wave, RATE)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", raw, "-ac", "1", "-ar", str(RATE), "-b:a", "64k",
+                        Path(out) / book.audio_name(n)], check=True)
+        raw.unlink()
+        print(f"episode {n}: {len(wave) / RATE / 60:.1f} minutes", flush=True)
+    write_text(Path(out) / "failed.txt", " ".join(map(str, failed)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

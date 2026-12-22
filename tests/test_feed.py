@@ -58,6 +58,16 @@ class Feed(unittest.TestCase):
         url = channel(book, audio).find("item/enclosure").get("url")
         self.assertEqual(url, f"{BASE}/kitab/{book.audio_name(1)}")
 
+    def test_old_recording_stays_until_the_new_voice_reads_the_episode(self):
+        book, audio = book_with_audio([8000, 8000])
+        book.voice = "gemini"
+        (audio / book.audio_name(1)).write_bytes(b"\0" * 16000)
+        ch = channel(book, audio)
+        self.assertEqual([i.find("enclosure").get("url").rsplit("/", 1)[1] for i in ch.findall("item")],
+                         [book.audio_name(1), book.first_audio_name(2)])
+        self.assertEqual([i.find(ITUNES + "duration").text for i in ch.findall("item")], ["2", "2"])
+        self.assertIn("Gemini", ch.find("description").text)
+
     def test_channel_is_kept_out_of_directories(self):
         self.assertEqual(channel(*book_with_audio([1])).find(ITUNES + "block").text, "Yes")
 

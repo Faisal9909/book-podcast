@@ -1,0 +1,102 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from bookpod.listen import Word, boundaries, faults, split
+from bookpod.narrate import NotRight, narrate, pieces, record, requests
+from bookpod.voice import RATE
+
+TEXT = "هذا الكتاب ليس وعظا مجردا ولا دراسة نفسية منفصلة"
+
+
+def heard(text, at=0.0, each=0.5):
+    return [Word(w, at + i * each, at + i * each + each * 0.8) for i, w in enumerate(text.split())]
+
+
+class Pieces(unittest.TestCase):
+    def test_verse_stands_alone(self):
+        got = pieces(["قَالَ تَعَالَى: ﴿الْحَمْدُ لِلَّهِ﴾ فَدَلَّ."])
+        self.assertEqual([(k, p) for k, _, p in got], [("prose", "verse"), ("verse", "verse"), ("prose", "paragraph")])
+
+    def test_ellipsis_inside_a_verse_makes_two(self):
+        self.assertEqual([k for k, *_ in pieces(["﴿الْحَمْدُ لِلَّهِ… مَالِكِ يَوْمِ الدِّينِ﴾"])], ["verse", "verse"])
+
+    def test_punctuation_alone_is_dropped(self):
+        self.assertEqual(len(pieces(["﴿الْحَمْدُ لِلَّهِ﴾.", "***"])), 1)
+
+    def test_requests_hold_every_prose_piece_once_and_stay_small(self):
+        plan = pieces(["كلمة " * 40, "﴿الْحَمْدُ لِلَّهِ﴾", "كلمة " * 40, "كلمة " * 40])
+        groups = requests(plan, 420)
+        self.assertEqual(sum(groups, []), [0, 2, 3])
+        self.assertEqual([len(g) for g in groups], [2, 1])
+
+
+class Listen(unittest.TestCase):
+    def test_true_recording_passes(self):
+        self.assertEqual(faults(TEXT, heard(TEXT)), [])
+
+    def test_a_misheard_letter_passes(self):
+        self.assertEqual(faults(TEXT, heard(TEXT.replace("وعظا", "وعضا"))), [])
+
+    def test_invented_words_are_caught(self):
+        self.assertIn("extra words", faults(TEXT, heard(TEXT.replace("ليس", "ليس ماريا درسي كانين"))))
+
+    def test_skipped_words_are_caught(self):
+        self.assertIn("missing words", faults(TEXT, heard("هذا الكتاب ليس نفسية منفصلة")))
+
+    def test_a_long_hole_is_caught(self):
+        words = heard("هذا الكتاب ليس وعظا") + heard("مجردا ولا دراسة نفسية منفصلة", 9)
+        self.assertIn("a hole", faults(TEXT, words))
+
+    def test_figures_stand_for_number_words(self):
+        self.assertEqual(faults(TEXT + " مئة وثمانية وثلاثون", heard(TEXT + " 138")), [])
+
+    def test_boundary_lies_between_the_runs(self):
+        self.assertEqual(boundaries(["هذا الكتاب", "ليس وعظا"], heard("هذا الكتاب ليس وعظا")), [(0.9, 1.0)])
+
+    def test_unheard_edge_gives_no_boundary(self):
+        self.assertIsNone(boundaries(["هذا الكتاب", "ليس وعظا"], heard("هذا وعظا")))
+
+    def test_split_cuts_in_the_quiet(self):
+        wave = np.full(2 * RATE, 0.2, np.float32)
+        wave[int(0.95 * RATE) : int(1.05 * RATE)] = 0
+        first, second = split(wave, [(0.9, 1.1)])
+        self.assertAlmostEqual(len(first) / RATE, 1.0, places=1)
+        self.assertEqual(len(first) + len(second), len(wave))
+
+
+class Narrate(unittest.TestCase):
+    def setUp(self):
+        self.calls = 0
+
+    def say(self, text):
+        self.calls += 1
+        return np.full(6 * RATE, 0.2, np.float32)
+
+    def test_a_bad_reading_is_said_again(self):
+        answers = [heard(TEXT.replace("ليس", "ليس ماريا درسي كانين")), heard(TEXT)]
+        self.assertEqual(len(narrate([TEXT], self.say, lambda w: answers.pop(0))), 1)
+        self.assertEqual(self.calls, 2)
+
+    def test_a_stubborn_reading_fails_without_its_text(self):
+        with self.assertRaises(NotRight) as caught:
+            narrate([TEXT], self.say, lambda w: heard("هذا"))
+        self.assertNotIn("هذا", str(caught.exception))
+
+    def test_verse_comes_from_the_reciter_and_pieces_are_kept(self):
+        recited, folder = [], Path(tempfile.mkdtemp())
+
+        def recite(text):
+            recited.append(text)
+            return np.full(RATE, 0.2, np.float32)
+
+        for _ in range(2):
+            record([f"{TEXT} ﴿الْحَمْدُ لِلَّهِ﴾"], self.say, lambda w: heard(TEXT), recite, folder)
+        self.assertEqual(recited, ["الْحَمْدُ لِلَّهِ"] * 2)
+        self.assertEqual(self.calls, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

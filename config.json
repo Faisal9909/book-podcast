@@ -3,6 +3,11 @@
  "verse_voice": "ar-SA-HamedNeural",
  "fasih_commit": "c0cb81b7b2f24de008938d0639ee74248297e5bc",
  "weights_revision": "348f715a4fe52fd4dd39240f420ace2ea29150a3",
+ "gemini": {
+  "model": "gemini-3.1-flash-tts-preview",
+  "voice": "Charon",
+  "reciter": "Saood_ash-Shuraym_128kbps"
+ },
  "mushaf": {
   "source": "tanzil.net",
   "edition": "Simple 1.1",

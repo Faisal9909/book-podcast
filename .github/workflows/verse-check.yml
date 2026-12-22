@@ -1,0 +1,60 @@
+# Temporary: cuts every verse of a book and hears it back.
+name: verse-check
+on:
+  push:
+    branches: [gemini-voice]
+permissions:
+  contents: write
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {ref: books, path: books-data, persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && pip install -q -r narrate-requirements.txt
+      - env:
+          K: ${{ secrets.GEMINI_API_KEY }}
+        run: '[ -n "$K" ] && echo "gemini key: present" || echo "gemini key: absent"'
+      - run: |
+          mkdir -p /tmp/verses
+          python - <<'PY'
+          import json, glob, hashlib, subprocess
+          from difflib import SequenceMatcher
+          from pathlib import Path
+          import soundfile
+          from bookpod.compare import unify
+          from bookpod.listen import whisper
+          from bookpod.narrate import level, pieces
+          from bookpod.quran import load
+          from bookpod.reciter import open_reciter
+          from bookpod.synth import trim
+          from bookpod.textnorm import words
+          name = json.load(open("config.json"))["gemini"]["reciter"]
+          recite = open_reciter(name, load(Path("data/quran-simple.txt")), Path("/tmp/quran"))
+          hear, rows, seen = whisper(), [], set()
+          for f in sorted(glob.glob("books-data/books/mukhadaat/episodes/ep*.json")):
+              for kind, text, _ in pieces(json.load(open(f))["paragraphs"]):
+                  if kind != "verse" or text in seen:
+                      continue
+                  seen.add(text)
+                  wave = level(trim(recite(text)))
+                  got = "".join(unify(w) for h in hear(wave) for w in words(h.text))
+                  want = "".join(unify(w) for w in words(text))
+                  score = SequenceMatcher(None, want, got, autojunk=False).ratio()
+                  key = hashlib.sha256(text.encode()).hexdigest()[:10]
+                  soundfile.write("/tmp/v.wav", wave, 24000)
+                  subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", "/tmp/v.wav", "-b:a", "64k", f"/tmp/verses/{key}.mp3"], check=True)
+                  rows.append({"key": key, "ep": f[-8:-5], "score": round(score, 3), "seconds": round(len(wave) / 24000, 1), "cuts": recite.cuts(text), "want": want, "got": got})
+          json.dump(rows, open("/tmp/verses/report.json", "w"), ensure_ascii=False, indent=0)
+          print(len(rows), "verses; below 0.85:", sum(r["score"] < 0.85 for r in rows))
+          PY
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -q --orphan verse-check-out
+          git rm -rfq --cached . || true
+          cp -r /tmp/verses verses && git add verses && git commit -qm "Verse check" && git push -qf origin verse-check-out

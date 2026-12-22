@@ -17,6 +17,9 @@ LIMIT = 950_000_000  # GitHub Pages sites stop at 1 GB
 BYTES_PER_SECOND = 4000  # 32 kbit/s
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)  # episodes are dated a minute apart, in order
 CREDIT = "قراءة آلية بصوت Fasih-TTS-V1 (NightPrince)، والآيات بصوت آخر. للاستعمال الشخصي."
+GEMINI_CREDIT = ("قراءة آلية بصوت من Google Gemini، والآيات بتلاوة الشيخ سعود الشريم من everyayah.com، "
+                 "وتوقيت كلماتها من quran-align. للاستعمال الشخصي.")
+GEMINI_BYTES_PER_SECOND = 8000  # 64 kbit/s
 
 
 def token(data: Path) -> str:
@@ -37,9 +40,11 @@ def read_token(data: Path) -> str:
 def recorded(book: Book, audio: Path) -> list[tuple[dict, Path]]:
     found = []
     for n in book.episode_numbers():
-        mp3 = Path(audio) / book.audio_name(n)
-        if mp3.exists():
-            found.append((read_json(book.episode_file(n), {}), mp3))
+        # until the new voice has read an episode, its old recording stays in the channel
+        for name in dict.fromkeys((book.audio_name(n), book.first_audio_name(n))):
+            if (Path(audio) / name).exists():
+                found.append((read_json(book.episode_file(n), {}), Path(audio) / name))
+                break
     return found
 
 
@@ -47,6 +52,7 @@ def build_feed(book: Book, audio: Path, base_url: str) -> str:
     items = []
     for episode, mp3 in recorded(book, audio):
         size, n = mp3.stat().st_size, episode["n"]
+        rate = GEMINI_BYTES_PER_SECOND if mp3.name != book.first_audio_name(n) else BYTES_PER_SECOND
         items.append(f"""    <item>
       <title>{escape(episode["title"])}</title>
       <guid isPermaLink="false">{book.slug}-{n}</guid>
@@ -54,7 +60,7 @@ def build_feed(book: Book, audio: Path, base_url: str) -> str:
       <itunes:episode>{n}</itunes:episode>
       <itunes:episodeType>full</itunes:episodeType>
       <enclosure url={quoteattr(f"{base_url}/{book.slug}/{mp3.name}")} length="{size}" type="audio/mpeg"/>
-      <itunes:duration>{size // BYTES_PER_SECOND}</itunes:duration>
+      <itunes:duration>{size // rate}</itunes:duration>
       <description>{escape(episode["title"])}</description>
     </item>""")
     body = "\n".join(items)
@@ -64,7 +70,7 @@ def build_feed(book: Book, audio: Path, base_url: str) -> str:
     <title>{escape(book.title)}</title>
     <link>{escape(base_url)}/</link>
     <language>ar</language>
-    <description>{escape(f"{book.title}، {book.author}. {CREDIT}")}</description>
+    <description>{escape(f"{book.title}، {book.author}. {GEMINI_CREDIT if book.voice else CREDIT}")}</description>
     <itunes:author>{escape(book.author)}</itunes:author>
     <itunes:image href={quoteattr(f"{base_url}/{book.slug}/cover.png")}/>
     <itunes:category text="Education"/>

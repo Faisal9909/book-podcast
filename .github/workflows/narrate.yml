@@ -1,0 +1,91 @@
+# Records a book with a Gemini voice and a reciter for its verses, then publishes the channel.
+# Needs the secret GEMINI_API_KEY. A run that meets the day's limit publishes what it finished,
+# keeps its pieces, and goes on from there when it is started again.
+name: narrate
+run-name: narrate ${{ inputs.slug }} ${{ inputs.episodes }}
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: "Book folder on the books branch"
+        required: true
+      episodes:
+        description: "Episode numbers, e.g. 1,2,3, or all for those not recorded yet"
+        default: all
+permissions:
+  contents: write
+concurrency:
+  group: voice-${{ inputs.slug }}
+  cancel-in-progress: false
+env:
+  DATA_REPO: ${{ github.repository }}
+  SLUG: ${{ inputs.slug }}
+  EPISODES: ${{ inputs.episodes }}
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: books
+          path: books-data  # data/ holds the mushaf
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: narrate-requirements.txt
+      - name: Check
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          [[ "$SLUG" =~ ^[a-z0-9-]+$ ]] || { echo "bad slug"; exit 1; }
+          [ -n "$GEMINI_API_KEY" ] || { echo "the secret GEMINI_API_KEY is missing"; exit 1; }
+      - name: Install
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          pip install -q -r narrate-requirements.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            parts
+            ~/.cache/huggingface
+          key: narrate-${{ inputs.slug }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: narrate-${{ inputs.slug }}-
+      - name: Record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          gh release view "$SLUG" -R "$DATA_REPO" --json assets --jq '.assets[].name' > have.txt
+          timeout 320m python -m bookpod.narrate books-data "$SLUG" "$EPISODES" have.txt parts out || rc=$?
+          [ "${rc:-0}" = 0 ] || [ "$rc" = 124 ]
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            parts
+            ~/.cache/huggingface
+          key: narrate-${{ inputs.slug }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Keep the recordings
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          files=(out/ep*.mp3)
+          [ ${#files[@]} = 0 ] || gh release upload "$SLUG" "${files[@]}" -R "$DATA_REPO" --clobber
+
+  publish:
+    needs: record
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+      actions: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      slug: ${{ inputs.slug }}
