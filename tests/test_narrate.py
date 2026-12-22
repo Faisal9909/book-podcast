@@ -71,6 +71,24 @@ class Listen(unittest.TestCase):
         self.assertEqual(len(first) + len(second), len(wave))
 
 
+class Limits(unittest.TestCase):
+    def test_the_days_limit_says_which_plan_the_key_is_on(self):
+        import io
+        import urllib.error
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        from bookpod.narrate import DayIsOver, gemini
+
+        body = b'{"error": {"details": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}}'
+        error = urllib.error.HTTPError("u", 429, "", {}, io.BytesIO(body))
+        out = io.StringIO()
+        with mock.patch("urllib.request.urlopen", side_effect=error), redirect_stdout(out):
+            with self.assertRaises(DayIsOver):
+                gemini("k", "m", "v", sleep=lambda s: None)(TEXT)
+        self.assertIn("free tier", out.getvalue())
+
+
 class Narrate(unittest.TestCase):
     def setUp(self):
         self.calls = 0

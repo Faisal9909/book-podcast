@@ -111,6 +111,8 @@ def gemini(key: str, model: str, voice: str, sleep=time.sleep):
                 sleep(5)  # it sometimes answers without audio
             except urllib.error.HTTPError as exc:
                 error = exc.read().decode(errors="replace")
+                if exc.code == 429 and re.search("free_?tier", error, re.I):
+                    print("the key is on the free tier", flush=True)
                 if exc.code == 429 and re.search("PerDay|per day", error):
                     raise DayIsOver from None
                 if exc.code not in (429, 500, 502, 503, 504):
