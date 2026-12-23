@@ -162,6 +162,29 @@ class Narrate(unittest.TestCase):
 
         self.assertEqual(in_turn([1, 2, 3], {"1": 2, "3": 1}), [2, 3, 1])
 
+    def test_prose_with_no_verse_between_needs_no_cut(self):
+        # the listener runs the edge of the two paragraphs together
+        ears = heard("هذا الكتاب ليس وعظا مجردا ولادراسة نفسية منفصلة")
+        wave = record(["هذا الكتاب ليس وعظا مجردا ولا", "دراسة نفسية منفصلة"], self.say, lambda w: ears, None,
+                      Path(tempfile.mkdtemp()))
+        self.assertEqual(self.calls, 1)
+        self.assertGreater(len(wave) / RATE, 5)
+
+    def test_a_request_that_cannot_be_cut_is_said_in_halves(self):
+        asked = []
+
+        def say(text):
+            asked.append(len(text.split("\n\n")))
+            return np.full(6 * RATE, 0.2, np.float32)
+
+        def hear(wave):
+            return heard("هذا الكتاب ليس وعظا مجردا ولادراسة نفسية منفصلة" if asked[-1] == 2 else
+                         ["هذا الكتاب ليس وعظا مجردا ولا", "دراسة نفسية منفصلة"][asked.count(1) - 1])
+
+        record(["هذا الكتاب ليس وعظا مجردا ولا ﴿الْحَمْدُ لِلَّهِ﴾ دراسة نفسية منفصلة"], say, hear,
+               lambda t: np.full(RATE, 0.2, np.float32), Path(tempfile.mkdtemp()))
+        self.assertEqual(asked, [2, 2, 1, 1])
+
     def test_verse_comes_from_the_reciter_and_pieces_are_kept(self):
         recited, folder = [], Path(tempfile.mkdtemp())
 

@@ -52,6 +52,10 @@ class Blocked(NotRight):
     """Gemini's filter stopped the passage. It mistakes talk of disbelief and sin for harm."""
 
 
+class Uncut(NotRight):
+    """The reading is right, but the places where verses go could not be found in it."""
+
+
 def pieces(paragraphs: list[str]) -> list[tuple[str, str, str]]:
     """(kind, text, the pause after it) in order; kind is "prose" or "verse"."""
     out = []
@@ -147,7 +151,7 @@ def gemini(key: str, model: str, voice: str, sleep=time.sleep):
 
 def narrate(runs: list[str], say, hear, tries: int = TRIES) -> list[np.ndarray]:
     """The runs said in one request, each as its own wave."""
-    why = []
+    why, uncut = [], 0
     for _ in range(tries):
         wave = say("\n\n".join(runs))
         heard = hear(wave)
@@ -156,10 +160,23 @@ def narrate(runs: list[str], say, hear, tries: int = TRIES) -> list[np.ndarray]:
             continue
         gaps = boundaries(runs, heard)
         if gaps is None:
-            why = ["an edge was not heard"]
+            why, uncut = ["an edge was not heard"], uncut + 1
+            if uncut == 2:
+                raise Uncut(why[0])
             continue
         return [trim(w) for w in split(level(wave), gaps)]
     raise NotRight(", ".join(why))
+
+
+def spans(group: list[int]) -> list[list[int]]:
+    """Pieces that follow each other with no verse between; they stay as they were said."""
+    out = []
+    for i in group:
+        if out and out[-1][-1] == i - 1:
+            out[-1].append(i)
+        else:
+            out.append([i])
+    return out
 
 
 def record(paragraphs: list[str], say, hear, recite, parts: Path, salt: str = "") -> np.ndarray:
@@ -167,6 +184,7 @@ def record(paragraphs: list[str], say, hear, recite, parts: Path, salt: str = ""
     parts.mkdir(parents=True, exist_ok=True)
     plan = pieces(paragraphs)
     waves: dict[int, np.ndarray] = {}
+    pauses = [pause for *_, pause in plan]
     todo = requests(plan)
     while todo:
         group = todo.pop(0)
@@ -181,13 +199,14 @@ def record(paragraphs: list[str], say, hear, recite, parts: Path, salt: str = ""
             raise Blocked("the filter stopped it on an earlier day")
         if file.exists():
             with np.load(file) as kept:
-                said = [kept[f"r{k}"] for k in range(len(runs))]
+                said = [kept[f"r{k}"] for k in range(len(kept.files))]
         else:
             try:
-                said = narrate(runs, say, hear)
-            except Blocked:
+                said = narrate(["\n\n".join(plan[i][1] for i in span) for span in spans(group)], say, hear)
+            except (Blocked, Uncut) as exc:
                 if len(group) == 1:
-                    blocked.touch()
+                    if isinstance(exc, Blocked):
+                        blocked.touch()
                     raise
                 halves.touch()
                 todo[:0] = [group[: len(group) // 2], group[len(group) // 2 :]]
@@ -195,11 +214,17 @@ def record(paragraphs: list[str], say, hear, recite, parts: Path, salt: str = ""
             tmp = file.with_suffix(".tmp.npz")
             np.savez(tmp, **{f"r{k}": w for k, w in enumerate(said)})
             os.replace(tmp, file)
-        waves.update(zip(group, said))
+        if len(said) == len(group):  # also how the first recordings were kept
+            waves.update(zip(group, said))
+        else:
+            for span, wave in zip(spans(group), said):
+                waves[span[0]], pauses[span[0]] = wave, pauses[span[-1]]
     out = []
-    for i, (kind, text, pause) in enumerate(plan):
+    for i, (kind, text, _) in enumerate(plan):
+        if kind == "prose" and i not in waves:  # said together with the piece before it
+            continue
         out += [waves[i] if kind == "prose" else level(trim(recite(text))),
-                np.zeros(int(RATE * PAUSE[pause]), np.float32)]
+                np.zeros(int(RATE * PAUSE[pauses[i]]), np.float32)]
     return np.concatenate(out)
 
 
