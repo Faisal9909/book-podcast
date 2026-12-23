@@ -21,6 +21,7 @@ DATA = Path(os.environ.get("BOOKPOD_DATA") or HERE.parent / "book-podcast-data")
 BOOKS_BRANCH = "books"  # of this repository, checked out beside it
 CODE_REPO = "Faisal9909/book-podcast"
 SITE = "faisal9909.github.io/book-podcast"
+WORKFLOWS = {"": "voice.yml", "gemini": "narrate.yml", "voxcpm": "vox.yml"}  # by the voice in book.json
 CONFIG = HERE / "config.json"
 MUSHAF = HERE / "data" / "quran-simple.txt"
 IMAGES = "/tmp/bookpod-images"
@@ -200,7 +201,7 @@ def cmd_voice(args) -> int:
     if not pushed(args.data):
         print(f"تغييرات الكتاب لم تُدفع إلى فرع {BOOKS_BRANCH}")
         return 1
-    workflow = "narrate.yml" if book.voice else "voice.yml"
+    workflow = WORKFLOWS[book.voice]
     if not shutil.which("gh"):
         print(f"لم يبدأ التسجيل. شغّل {workflow} على main في {CODE_REPO}: slug={book.slug} episodes={args.episodes}")
         return 3

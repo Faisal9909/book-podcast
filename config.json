@@ -8,6 +8,11 @@
   "voice": "Charon",
   "reciter": "Saood_ash-Shuraym_128kbps"
  },
+ "voxcpm": {
+  "model": "openbmb/VoxCPM2",
+  "sample": "voices/narrator.wav",
+  "reciter": "Saood_ash-Shuraym_128kbps"
+ },
  "mushaf": {
   "source": "tanzil.net",
   "edition": "Simple 1.1",

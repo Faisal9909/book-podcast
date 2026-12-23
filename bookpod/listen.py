@@ -54,6 +54,11 @@ def faults(text: str, heard: list[Word]) -> list[str]:
     return found
 
 
+def stray(wave: np.ndarray, heard: list[Word], reach: float = 1.0) -> bool:
+    """Is there sound well before the first word or well after the last? The wave comes trimmed."""
+    return not heard or heard[0].start > reach or len(wave) / RATE - heard[-1].end > reach
+
+
 def boundaries(runs: list[str], heard: list[Word]) -> list[tuple[float, float]] | None:
     """Between every two runs, the time the cut may fall in; None when a run's edge was not heard."""
     a, _, ops = compare(" ".join(runs), heard)
