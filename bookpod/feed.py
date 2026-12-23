@@ -17,9 +17,10 @@ LIMIT = 950_000_000  # GitHub Pages sites stop at 1 GB
 BYTES_PER_SECOND = 4000  # 32 kbit/s
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)  # episodes are dated a minute apart, in order
 CREDIT = "قراءة آلية بصوت Fasih-TTS-V1 (NightPrince)، والآيات بصوت آخر. للاستعمال الشخصي."
-GEMINI_CREDIT = ("قراءة آلية بصوت من Google Gemini، والآيات بتلاوة الشيخ سعود الشريم من everyayah.com، "
-                 "وتوقيت كلماتها من quran-align. للاستعمال الشخصي.")
-GEMINI_BYTES_PER_SECOND = 8000  # 64 kbit/s
+RECITED = "والآيات بتلاوة الشيخ سعود الشريم من everyayah.com، وتوقيت كلماتها من quran-align. للاستعمال الشخصي."
+CREDITS = {"": CREDIT, "gemini": f"قراءة آلية بصوت من Google Gemini، {RECITED}",
+           "voxcpm": f"قراءة آلية بصوت VoxCPM2 (OpenBMB)، {RECITED}"}
+NEW_BYTES_PER_SECOND = 8000  # 64 kbit/s
 
 
 def token(data: Path) -> str:
@@ -52,7 +53,7 @@ def build_feed(book: Book, audio: Path, base_url: str) -> str:
     items = []
     for episode, mp3 in recorded(book, audio):
         size, n = mp3.stat().st_size, episode["n"]
-        rate = GEMINI_BYTES_PER_SECOND if mp3.name != book.first_audio_name(n) else BYTES_PER_SECOND
+        rate = NEW_BYTES_PER_SECOND if mp3.name != book.first_audio_name(n) else BYTES_PER_SECOND
         items.append(f"""    <item>
       <title>{escape(episode["title"])}</title>
       <guid isPermaLink="false">{book.slug}-{n}</guid>
@@ -70,7 +71,7 @@ def build_feed(book: Book, audio: Path, base_url: str) -> str:
     <title>{escape(book.title)}</title>
     <link>{escape(base_url)}/</link>
     <language>ar</language>
-    <description>{escape(f"{book.title}، {book.author}. {GEMINI_CREDIT if book.voice else CREDIT}")}</description>
+    <description>{escape(f"{book.title}، {book.author}. {CREDITS[book.voice]}")}</description>
     <itunes:author>{escape(book.author)}</itunes:author>
     <itunes:image href={quoteattr(f"{base_url}/{book.slug}/cover.png")}/>
     <itunes:category text="Education"/>

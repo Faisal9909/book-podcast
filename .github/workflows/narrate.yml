@@ -2,12 +2,8 @@
 # Needs the secret GEMINI_API_KEY. A run that meets the day's limit publishes what it finished,
 # keeps its pieces, and goes on from there when it is started again.
 name: narrate
-run-name: narrate ${{ inputs.slug || 'mukhadaat' }} ${{ inputs.episodes || 'all' }}
+run-name: narrate ${{ inputs.slug }} ${{ inputs.episodes }}
 on:
-  # A free key has ten requests a day, given back at midnight Pacific time (08:00 UTC in winter).
-  # When every episode of the scheduled book is recorded, the run stops after a few seconds.
-  schedule:
-    - cron: "20 8 * * *"
   workflow_dispatch:
     inputs:
       slug:
@@ -19,12 +15,12 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: voice-${{ inputs.slug || 'mukhadaat' }}
+  group: voice-${{ inputs.slug }}
   cancel-in-progress: false
 env:
   DATA_REPO: ${{ github.repository }}
-  SLUG: ${{ inputs.slug || 'mukhadaat' }}
-  EPISODES: ${{ inputs.episodes || 'all' }}
+  SLUG: ${{ inputs.slug }}
+  EPISODES: ${{ inputs.episodes }}
 jobs:
   record:
     runs-on: ubuntu-24.04
@@ -69,8 +65,8 @@ jobs:
           path: |
             parts
             ~/.cache/huggingface
-          key: narrate-${{ inputs.slug || 'mukhadaat' }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: narrate-${{ inputs.slug || 'mukhadaat' }}-
+          key: narrate-${{ inputs.slug }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: narrate-${{ inputs.slug }}-
       - name: Record
         if: steps.left.outputs.episodes != '[]'
         env:
@@ -84,7 +80,7 @@ jobs:
           path: |
             parts
             ~/.cache/huggingface
-          key: narrate-${{ inputs.slug || 'mukhadaat' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: narrate-${{ inputs.slug }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Keep the recordings
         id: keep
         if: always()
@@ -106,4 +102,4 @@ jobs:
       actions: write
     uses: ./.github/workflows/publish.yml
     with:
-      slug: ${{ inputs.slug || 'mukhadaat' }}
+      slug: ${{ inputs.slug }}

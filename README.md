@@ -13,7 +13,8 @@
 ## المصادر
 - **الصوت:** [Fasih-TTS-V1](https://github.com/NightPrinceY/Fasih-TTS-V1) لـYahya Elnawasany (NightPrince)، مشتق من Coqui XTTS v2 برخصة CPML لغير التجاري. لا يُستعمل هنا لتلاوة القرآن.
 - **صوت جيمناي (للكتب التي في `book.json` لها `"voice": "gemini"`):** Google Gemini، ويحتاج السر `GEMINI_API_KEY` في إعدادات المستودع. كل ما يُسجَّل يُسمع آليًا ويُقارن بالنص قبل نشره.
-- **تلاوة الآيات مع جيمناي:** الشيخ سعود الشريم من [everyayah.com](https://everyayah.com)، وتوقيت الكلمات من [quran-align](https://github.com/cpfair/quran-align) برخصة CC BY 4.0.
+- **صوت VoxCPM2 (`"voice": "voxcpm"`):** نموذج مفتوح من OpenBMB برخصة Apache 2.0، بلا مفتاح. يقلّد عينة الراوي في `voices` على فرع `books`، وهي صوت مولَّد لا صوت شخص حقيقي. وفحص السمع نفسه ينطبق عليه.
+- **تلاوة الآيات مع الصوتين:** الشيخ سعود الشريم من [everyayah.com](https://everyayah.com)، وتوقيت الكلمات من [quran-align](https://github.com/cpfair/quran-align) برخصة CC BY 4.0.
 - **الآيات:** نص [Tanzil](https://tanzil.net) البسيط، الإصدار 1.1، في `data/quran-simple.txt` دون تغيير، برخصة CC BY 3.0.
 - **الأيقونات:** [Iconify](https://iconify.design).
 

@@ -15,6 +15,11 @@ def heard(text, at=0.0, each=0.5):
     return [Word(w, at + i * each, at + i * each + each * 0.8) for i, w in enumerate(text.split())]
 
 
+def SAID(text):
+    """Sound as long as the words heard() makes of the same text."""
+    return np.full(int((len(text.split()) * 0.5 + 0.3) * RATE), 0.2, np.float32)
+
+
 class Pieces(unittest.TestCase):
     def test_verse_stands_alone(self):
         got = pieces(["قَالَ تَعَالَى: ﴿الْحَمْدُ لِلَّهِ﴾ فَدَلَّ."])
@@ -111,13 +116,63 @@ class Limits(unittest.TestCase):
         self.assertEqual(len(answers), 3)
 
 
+class Short(unittest.TestCase):
+    """What a voice that holds about half a minute needs."""
+
+    def test_long_prose_is_cut_at_sentences(self):
+        from bookpod.narrate import shorter
+
+        plan = [("prose", "كلمة " * 30 + "كلمة. " + "كلمة " * 30 + "كلمة.", "paragraph"), ("verse", "آية " * 200, "verse")]
+        got = shorter(plan, 200)
+        self.assertEqual([k for k, *_ in got], ["prose", "prose", "verse"])
+        self.assertEqual([p for *_, p in got], ["sentence", "paragraph", "verse"])
+        self.assertEqual(" ".join(t for k, t, _ in got if k == "prose"), plan[0][1])
+
+    def test_a_sentence_without_marks_is_still_cut(self):
+        from bookpod.narrate import shorter
+
+        got = shorter([("prose", "كلمة " * 100, "verse")], 100)
+        self.assertTrue(all(len(t) <= 160 for _, t, _ in got))
+        self.assertEqual(sum(len(t.split()) for _, t, _ in got), 100)
+
+    def test_sound_after_the_last_word_is_caught(self):
+        from bookpod.listen import stray
+
+        wave = np.full(6 * RATE, 0.2, np.float32)
+        self.assertTrue(stray(wave, [Word("كلمة", 0.1, 3.0)]))
+        self.assertTrue(stray(wave, [Word("كلمة", 2.5, 5.8)]))
+        self.assertFalse(stray(wave, [Word("كلمة", 0.3, 5.5)]))
+
+    def test_a_tiny_heading_the_listener_mishears_is_kept(self):
+        waves = narrate(["آية."], lambda t: np.full(RATE, 0.2, np.float32), lambda w: [Word("ايات", 0.1, 0.9)], tiny=25)
+        self.assertEqual(len(waves), 1)
+
+    def test_a_tiny_heading_with_invented_words_is_not(self):
+        with self.assertRaises(NotRight):
+            narrate(["آية."], lambda t: np.full(3 * RATE, 0.2, np.float32),
+                    lambda w: heard("ايه ماريا درسي كانين"), tiny=25)
+
+    def test_every_paragraph_is_cut_out_when_asked(self):
+        calls = []
+
+        def say(text):
+            calls.append(text)
+            return np.full(4 * RATE, 0.2, np.float32)
+
+        whole = record(["هذا الكتاب ليس وعظا", "مجردا ولا دراسة نفسية"], say,
+                       lambda w: heard("هذا الكتاب ليس وعظا مجردا ولا دراسة نفسية"), None,
+                       Path(tempfile.mkdtemp()), apart=True)
+        self.assertEqual(len(calls), 1)
+        self.assertGreater(len(whole) / RATE, 5.3)  # two pauses between and after paragraphs
+
+
 class Narrate(unittest.TestCase):
     def setUp(self):
         self.calls = 0
 
     def say(self, text):
         self.calls += 1
-        return np.full(6 * RATE, 0.2, np.float32)
+        return SAID(text)
 
     def test_a_bad_reading_is_said_again(self):
         answers = [heard(TEXT.replace("ليس", "ليس ماريا درسي كانين")), heard(TEXT)]
@@ -138,7 +193,7 @@ class Narrate(unittest.TestCase):
             asked.append(len(text.split("\n\n")))
             if asked[-1] > 1:
                 raise Blocked("SAFETY")
-            return np.full(6 * RATE, 0.2, np.float32)
+            return SAID(text)
 
         record([TEXT, TEXT + "!"], say, lambda w: heard(TEXT), None, Path(tempfile.mkdtemp()))
         self.assertEqual(asked, [2, 1, 1])
@@ -175,7 +230,7 @@ class Narrate(unittest.TestCase):
 
         def say(text):
             asked.append(len(text.split("\n\n")))
-            return np.full(6 * RATE, 0.2, np.float32)
+            return SAID(text)
 
         def hear(wave):
             return heard("هذا الكتاب ليس وعظا مجردا ولادراسة نفسية منفصلة" if asked[-1] == 2 else

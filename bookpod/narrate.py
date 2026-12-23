@@ -17,11 +17,13 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import numpy as np
 
-from .listen import boundaries, faults, split, whisper
+from .compare import unify
+from .listen import boundaries, faults, split, stray, whisper
 from .quran import _ELLIPSIS, load
 from .reciter import open_reciter
 from .store import Book, read_json, write_text
@@ -35,7 +37,7 @@ STYLE = "Read as a calm, warm Arabic audiobook narrator in clear Modern Standard
 SIZE = 2000  # letters in a request: a free key has ten a day, and a longer one drifts away from the voice
 TRIES = 4
 LOUD = 0.1  # the level every piece is brought to
-PAUSE = {"verse": 0.45, "paragraph": 0.8}
+PAUSE = {"comma": 0.15, "sentence": 0.38, "verse": 0.45, "paragraph": 0.8}
 _VERSE = re.compile(r"﴿([^﴾]*)﴾")
 _MISPLACED = re.compile(r"\s+([:،؛])(?=\S)")  # a mark that stuck to the word after it
 
@@ -68,6 +70,26 @@ def pieces(paragraphs: list[str]) -> list[tuple[str, str, str]]:
                 part = _MISPLACED.sub(r"\1 ", part.strip().lstrip(".،؛: "))
                 here.append(("prose", part if part[-1] in ".؟!؛:،…" else part + "."))
         out += [(kind, text, "paragraph" if n == len(here) - 1 else "verse") for n, (kind, text) in enumerate(here)]
+    return out
+
+
+def shorter(parts: list[tuple[str, str, str]], size: int) -> list[tuple[str, str, str]]:
+    """The same pieces, with prose over the size cut where a reader would pause."""
+    out = []
+    for kind, text, pause in parts:
+        rest = text.strip()
+        while kind == "prose" and len(strip_diacritics(rest)) > size:
+            spots = []
+            for mark, why in ((r"[.؟!؛:]\s+", "sentence"), (r"[،,]\s+", "comma"), (r"\s+(?=و)|\s+", "comma")):
+                spots = [m.end() for m in re.finditer(mark, rest) if m.end() < len(rest)
+                         and size * 0.4 <= len(strip_diacritics(rest[: m.end()])) <= size]
+                if spots:
+                    break
+            if not spots:
+                break
+            out.append((kind, rest[: spots[-1]].strip(), why))
+            rest = rest[spots[-1] :].strip()
+        out.append((kind, rest if kind == "prose" else text, pause))
     return out
 
 
@@ -149,14 +171,21 @@ def gemini(key: str, model: str, voice: str, sleep=time.sleep):
     return say
 
 
-def narrate(runs: list[str], say, hear, tries: int = TRIES) -> list[np.ndarray]:
-    """The runs said in one request, each as its own wave."""
-    why, uncut = [], 0
+def narrate(runs: list[str], say, hear, tries: int = TRIES, tiny: int = 0) -> list[np.ndarray]:
+    """The runs said in one request, each as its own wave.
+
+    A single run of up to `tiny` letters says too little for the listener to be sure of. When it never
+    agrees, the closest reading is kept, unless words were added to it."""
+    why, uncut, best = [], 0, (0.0, None)
+    said = "".join(unify(w) for w in words(" ".join(runs)))
     for _ in range(tries):
-        wave = say("\n\n".join(runs))
+        wave = trim(say("\n\n".join(runs)))
         heard = hear(wave)
-        why = faults(" ".join(runs), heard)
+        why = faults(" ".join(runs), heard) + (["sound outside the words"] if stray(wave, heard) else [])
         if why:
+            if len(runs) == 1 and len(said) <= tiny and why == ["too different"]:
+                got = "".join(unify(w) for h in heard for w in words(h.text))
+                best = max(best, (SequenceMatcher(None, said, got, autojunk=False).ratio(), wave), key=lambda b: b[0])
             continue
         gaps = boundaries(runs, heard)
         if gaps is None:
@@ -165,6 +194,8 @@ def narrate(runs: list[str], say, hear, tries: int = TRIES) -> list[np.ndarray]:
                 raise Uncut(why[0])
             continue
         return [trim(w) for w in split(level(wave), gaps)]
+    if best[0] >= 0.5:
+        return [level(best[1])]
     raise NotRight(", ".join(why))
 
 
@@ -179,13 +210,16 @@ def spans(group: list[int]) -> list[list[int]]:
     return out
 
 
-def record(paragraphs: list[str], say, hear, recite, parts: Path, salt: str = "") -> np.ndarray:
+def record(paragraphs: list[str], say, hear, recite, parts: Path, salt: str = "", size: int = SIZE,
+           tries: int = TRIES, tiny: int = 0, apart: bool = False) -> np.ndarray:
+    """apart: cut out every piece, for the right pause after each; without it only verses cut the reading."""
     parts = Path(parts)
     parts.mkdir(parents=True, exist_ok=True)
-    plan = pieces(paragraphs)
+    plan = shorter(pieces(paragraphs), size)
+    together = (lambda group: [[i] for i in group]) if apart else spans
     waves: dict[int, np.ndarray] = {}
     pauses = [pause for *_, pause in plan]
-    todo = requests(plan)
+    todo = requests(plan, size)
     while todo:
         group = todo.pop(0)
         runs = [plan[i][1] for i in group]
@@ -202,8 +236,8 @@ def record(paragraphs: list[str], say, hear, recite, parts: Path, salt: str = ""
                 said = [kept[f"r{k}"] for k in range(len(kept.files))]
         else:
             try:
-                said = narrate(["\n\n".join(plan[i][1] for i in span) for span in spans(group)], say, hear)
-            except (Blocked, Uncut) as exc:
+                said = narrate(["\n\n".join(plan[i][1] for i in span) for span in together(group)], say, hear, tries, tiny)
+            except NotRight as exc:
                 if len(group) == 1:
                     if isinstance(exc, Blocked):
                         blocked.touch()
@@ -217,7 +251,7 @@ def record(paragraphs: list[str], say, hear, recite, parts: Path, salt: str = ""
         if len(said) == len(group):  # also how the first recordings were kept
             waves.update(zip(group, said))
         else:
-            for span, wave in zip(spans(group), said):
+            for span, wave in zip(together(group), said):
                 waves[span[0]], pauses[span[0]] = wave, pauses[span[-1]]
     out = []
     for i, (kind, text, _) in enumerate(plan):
