@@ -6,6 +6,12 @@ on:
       slug:
         type: string
         required: true
+  # By hand: rebuild the channels without recording anything, e.g. after changing a cover.
+  workflow_dispatch:
+    inputs:
+      slug:
+        type: string
+        required: true
 permissions:
   contents: read
 env:

@@ -106,6 +106,18 @@ class Site(unittest.TestCase):
         _, out = self.build([0])
         self.assertFalse((out / "tok" / "kitab.xml").exists())
 
+    def test_own_cover_is_used_under_its_own_name(self):
+        book, audio = book_with_audio([10])
+        (book.dir / "cover.jpg").write_bytes(b"jpg")
+        releases = Path(tempfile.mkdtemp())
+        audio.rename(releases / book.slug)
+        out = Path(tempfile.mkdtemp()) / "site"
+        feed.build_site(book.root, releases, out, "tok", "https://x", cover=lambda title, f: self.fail("drawn"))
+        name = feed.cover_name(book)
+        self.assertRegex(name, r"^cover-[0-9a-f]{8}\.jpg$")
+        self.assertEqual((out / "tok" / "kitab" / name).read_bytes(), b"jpg")
+        self.assertIn(f"https://x/tok/kitab/{name}", (out / "tok" / "kitab.xml").read_text(encoding="utf-8"))
+
     def test_failed_cover_does_not_stop_the_book(self):
         book, audio = book_with_audio([10])
         releases = Path(tempfile.mkdtemp())

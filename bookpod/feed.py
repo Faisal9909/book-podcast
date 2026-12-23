@@ -3,6 +3,7 @@
 python -m bookpod.feed DATA RELEASES OUT BASE_URL
 """
 import email.utils
+import hashlib
 import html
 import secrets
 import shutil
@@ -48,6 +49,12 @@ def recorded(book: Book, audio: Path) -> list[tuple[dict, Path]]:
     return found
 
 
+def cover_name(book: Book) -> str:
+    """The book's own cover.jpg when it has one. Podcast apps keep artwork by address, so a new picture gets a new name."""
+    own = book.dir / "cover.jpg"
+    return f"cover-{hashlib.sha256(own.read_bytes()).hexdigest()[:8]}.jpg" if own.exists() else "cover.png"
+
+
 def build_feed(book: Book, audio: Path, base_url: str) -> str:
     items = []
     for episode, mp3 in recorded(book, audio):
@@ -72,7 +79,7 @@ def build_feed(book: Book, audio: Path, base_url: str) -> str:
     <language>ar</language>
     <description>{escape(f"{book.title}، {book.author}. {GEMINI_CREDIT if book.voice else CREDIT}")}</description>
     <itunes:author>{escape(book.author)}</itunes:author>
-    <itunes:image href={quoteattr(f"{base_url}/{book.slug}/cover.png")}/>
+    <itunes:image href={quoteattr(f"{base_url}/{book.slug}/{cover_name(book)}")}/>
     <itunes:category text="Education"/>
     <itunes:explicit>false</itunes:explicit>
     <itunes:block>Yes</itunes:block>
@@ -114,7 +121,10 @@ def build_site(data: Path, releases: Path, out: Path, secret: str, site_url: str
         for _, mp3 in episodes:
             shutil.copyfile(mp3, home / book.slug / mp3.name)
         kept = releases / book.slug / "cover.png"
-        target = home / book.slug / "cover.png"
+        own = book.dir / "cover.jpg"
+        if own.exists():
+            kept = own
+        target = home / book.slug / cover_name(book)
         try:
             if not kept.exists():
                 cover(book.title, kept)
