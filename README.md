@@ -9,6 +9,7 @@
 - **الكود:** الفرع `main`.
 - **نصوص الكتب:** الفرع `books`.
 - **الصوت:** إصدارات المستودع، إصدار لكل كتاب، ومنها تُبنى القنوات على Pages.
+- **كتاب قناته في مستودع آخر:** في `book.json` له `"unlisted": true`. بعد اكتمال تسجيله يضع `carry.yml` صوته وقائمة حلقاته في الفرع `audio`.
 
 ## المصادر
 - **الصوت:** [Fasih-TTS-V1](https://github.com/NightPrinceY/Fasih-TTS-V1) لـYahya Elnawasany (NightPrince)، مشتق من Coqui XTTS v2 برخصة CPML لغير التجاري. لا يُستعمل هنا لتلاوة القرآن.

@@ -1,0 +1,52 @@
+# Puts a finished book's recordings on the audio branch, with a list of them, for a channel that is
+# published elsewhere. Podcast apps are served MP3s from a branch as audio; release files are not.
+name: carry
+run-name: carry ${{ inputs.slug }}
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: "Book folder on the books branch"
+        required: true
+permissions:
+  contents: write
+concurrency:
+  group: carry
+  cancel-in-progress: false
+env:
+  SLUG: ${{ inputs.slug }}
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  carry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: books
+          path: books-data
+          persist-credentials: false
+      - run: pip install -q mutagen
+      - name: Fetch the recordings and list them
+        run: |
+          [[ "$SLUG" =~ ^[a-z0-9-]+$ ]] || { echo "bad slug"; exit 1; }
+          mkdir -p audio release
+          gh release download "$SLUG" -R "$GITHUB_REPOSITORY" -p '*.mp3' -D release
+          python3 -m bookpod.carry books-data "$SLUG" release audio "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/audio"
+      - name: Push the audio branch
+        run: |
+          cd audio
+          git init -q -b work
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          # Keep the other books already on the branch.
+          if git ls-remote --exit-code -q origin refs/heads/audio > /dev/null; then
+            git fetch -q --depth 1 --filter=blob:none origin audio
+            git reset -q --soft FETCH_HEAD
+            git read-tree FETCH_HEAD
+          fi
+          git add -A "$SLUG" "$SLUG.json"
+          git commit -q -m "Recordings of $SLUG" || { echo "nothing new"; exit 0; }
+          git push -q origin HEAD:refs/heads/audio
