@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from bookpod import feed
-from bookpod.store import write_json
+from bookpod.store import read_json, write_json
 from tests.helpers import new_book
 
 ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
@@ -105,6 +105,16 @@ class Site(unittest.TestCase):
     def test_book_without_audio_has_no_channel(self):
         _, out = self.build([0])
         self.assertFalse((out / "tok" / "kitab.xml").exists())
+
+    def test_unlisted_book_has_no_channel(self):
+        book, audio = book_with_audio([100])
+        info = read_json(book.dir / "book.json", {})
+        write_json(book.dir / "book.json", {**info, "unlisted": True})
+        releases, out = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp()) / "site"
+        audio.rename(releases / book.slug)
+        feed.build_site(book.dir.parent.parent, releases, out, "secret", "https://x", cover=lambda title, f: None)
+        self.assertFalse((out / "secret" / f"{book.slug}.xml").exists())
+        self.assertFalse((out / "secret" / book.slug).exists())
 
     def test_own_cover_is_used_under_its_own_name(self):
         book, audio = book_with_audio([10])

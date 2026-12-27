@@ -111,6 +111,8 @@ def build_site(data: Path, releases: Path, out: Path, secret: str, site_url: str
     write_text(out / "robots.txt", "User-agent: *\nDisallow: /\n")
     total = 0
     for info in sorted(Path(data).glob("books/*/book.json")):
+        if read_json(info, {}).get("unlisted"):  # recorded here, published in another channel
+            continue
         book = Book.open(data, info.parent.name)
         episodes = recorded(book, releases / book.slug)
         if not episodes:
