@@ -10,10 +10,14 @@ from pathlib import Path
 from .store import Book
 
 
+# GitHub refuses a run with more than 256 jobs in its matrix; the next run takes the rest.
+MOST_PER_RUN = 200
+
+
 def missing(book: Book, wanted: str, have: list[str]) -> list[int]:
     known = book.episode_numbers()
     if wanted.strip() == "all":
-        return [n for n in known if book.audio_name(n) not in have]
+        return [n for n in known if book.audio_name(n) not in have][:MOST_PER_RUN]
     try:
         chosen = [int(n) for n in wanted.split(",") if n.strip()]
     except ValueError:
