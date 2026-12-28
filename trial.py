@@ -1,10 +1,9 @@
-"""The first request of a part, said again with a stop after each word being explained:
-python trial.py N TAKE OUT
+"""Record a passage paragraph by paragraph in the narrator of the book channels:
+python trial.py N SLOT SLOTS OUT
 
-Paragraphs are said together and kept as they were said. Endings are left whole: the usual trim drops
-whatever is under 3% of the peak, which can take the faint end of a last word.
+A reading is kept only when its words, its sounds, the stops after the words being explained and its
+ending are all right. A paragraph that never comes out right is reported and is not published.
 """
-import itertools
 import json
 import sys
 import time
@@ -13,18 +12,15 @@ from pathlib import Path
 
 import numpy as np
 import soundfile
-import torch
 
 from bookpod.listen import compare, faults, stray, whisper
-from bookpod.narrate import level, pieces, requests, shorter, spans
-from bookpod.textnorm import words
+from bookpod.narrate import level, pieces, shorter
+from bookpod.textnorm import strip_diacritics, words
 from bookpod.voice import RATE
 from bookpod.vox import SIZE, voxcpm
 
-PAIRS = [(["ملك", "الملك", "ذو"], "ملك الملك ذو السلطان", "مالك المالك ذو السلطان"),
-         (["مالك", "المالك", "صاحب"], "مالك المالك صاحب الملك", "ملك الملك صاحب الملك")]
-TRIES, START = 2, time.time()
-STOPS = [". ", "... ", "، "]  # what the narrator is given in place of the colon
+TRIES, BUDGET, START = 10, 70 * 60, time.time()
+CLEAR = 0.5  # a wrong sound has to be this much likelier than the written one
 STEP = RATE // 50
 
 
@@ -46,50 +42,6 @@ def whole(wave):
     fade = min(len(out), RATE // 25)
     out[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)
     return out, faint, broken
-
-
-def score(wave, options):
-    import soxr
-    from faster_whisper import WhisperModel
-    from faster_whisper.tokenizer import Tokenizer
-
-    if not hasattr(score, "m"):
-        score.m = WhisperModel("large-v3-turbo", device="cpu", compute_type="int8")
-    m = score.m
-    tok = Tokenizer(m.hf_tokenizer, True, task="transcribe", language="ar")
-    f = m.feature_extractor(soxr.resample(wave, RATE, 16000))
-    frames = min(f.shape[-1], 3000)
-    f = np.pad(f, ((0, 0), (0, max(0, 3000 - f.shape[-1]))))[:, :3000]
-    enc = m.encode(f)
-    return [float(np.mean(np.log(np.maximum(m.model.align(enc, tok.sot_sequence, [tok.encode(" " + o)],
-            frames)[0].text_token_probs, 1e-9)))) for o in options]
-
-
-def off(text, wave, heard):
-    a, b, ops = compare(text, heard)
-    count, shown, at = 0, [], {}
-    for op, i1, i2, j1, j2 in ops:
-        if i2 - i1 == j2 - j1:
-            at.update({i1 + k: j1 + k for k in range(i2 - i1)})
-        if op != "equal":
-            want, got = "".join(a[i1:i2]), "".join(b[j1:j2])
-            same = sum(x.size for x in SequenceMatcher(None, want, got, autojunk=False).get_matching_blocks())
-            count += max(len(want), len(got)) - same
-            shown.append(f"{' '.join(a[i1:i2])} > {' '.join(b[j1:j2])}")
-    count += 50 * (bool(faults(text, heard)) + stray(wave, heard))
-    for first, right, wrong in PAIRS:
-        i = next((i for i in range(len(a)) if a[i : i + 3] == first), None)
-        if i is None:
-            continue
-        if i not in at or i + 3 not in at:
-            count += 20
-            shown.append("pair not found")
-            continue
-        x, y = heard[at[i]].start, heard[at[i + 3]].end
-        good, bad = score(wave[max(0, int((x - 0.15) * RATE)) : int((y + 0.1) * RATE)], [right, wrong])
-        shown.append(f"PAIR {right.split()[0]} right={good:.2f} wrong={bad:.2f}")
-        count += 100 * (good <= bad)
-    return count, "; ".join(shown)
 
 
 def silences(wave):
@@ -127,27 +79,64 @@ def stops(runs, wave, heard):
     return good, "; ".join(seen)
 
 
-n, take, out = sys.argv[1], int(sys.argv[2]), Path(sys.argv[3])
+
+def bare(text):
+    return strip_diacritics(text)
+
+
+# how the text is put to the narrator, in turn: it does not always heed the marks
+WAYS = [("marked", lambda t: t.replace(": ", ". ", 1)), ("bare", lambda t: bare(t).replace(": ", ". ", 1)),
+        ("marked...", lambda t: t.replace(": ", "... ", 1))]
+
+
+def judge(text, wave, broken, hear, ear):
+    """(what is wrong, how far it is from right)"""
+    heard = hear(wave)
+    a, b, _ = compare(text, heard)
+    wrong = [f"words: {f}" for f in faults(text, heard)] + (["stray sound"] if stray(wave, heard) else [])
+    want, got = "".join(a), "".join(b)
+    lost = max(len(want), len(got)) - sum(m.size for m in SequenceMatcher(None, want, got, autojunk=False).get_matching_blocks())
+    good, seen = stops([text], wave, heard)
+    if not good:
+        wrong.append(f"no stop: {seen}")
+    long = [round(y - x, 2) for x, y in silences(wave) if y - x > 1.2]
+    if long:
+        wrong.append(f"long silence {long}")
+    if broken:
+        wrong.append("the end is cut")
+    sound, fit, found = ear.compare(wave, text)
+    names = [w for w in text.split() if any(c.isalpha() for c in w)]
+    bad = [f"{names[n]} {what} {gain:.1f}" for n, what, gain in found if gain > CLEAR]
+    if bad:
+        wrong.append(f"sounds: {bad}")
+    if fit < -0.12:
+        wrong.append(f"far from the text: {fit:.2f}")
+    near = sorted((round(gain, 1), names[n], what) for n, what, gain in found)[-2:]
+    return wrong, len(wrong) * 10 + len(bad) * 5 + lost, f"letters off {lost} | fit {fit:.3f} | {len(found)} sounds asked, nearest {near} | {sound}"
+
+
+n, slot, slots, out = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4])
 config = json.loads(Path("config.json").read_text(encoding="utf-8"))["voxcpm"]
 book = Path("books-data/books/aysar-fatiha/episodes")
 plan = shorter(pieces(json.loads((book / f"ep00{n}.json").read_text(encoding="utf-8"))["paragraphs"]), SIZE)
-span = [span for group in requests(plan, SIZE) for span in spans(group)][0]
-runs = [plan[i][1] for i in span]
-say, hear = voxcpm(config["model"], Path("books-data") / config["sample"]), whisper()
-text = "\n\n".join(runs)
-spoken = " ".join(r.replace(": ", STOPS[take % 3], 1) for r in runs)
-turn = itertools.count(take * 1000 + 17)
-seed = torch.manual_seed
-torch.manual_seed = lambda _: seed(next(turn))  # every take gets readings of its own
+mine = [i for i, (kind, *_) in enumerate(plan) if kind == "prose"][slot::slots]
 out.mkdir()
-for t in range(TRIES):
-    wave, faint, broken = whole(say(spoken))
-    heard = hear(wave)
-    count, shown = off(text, wave, heard)
-    count += 10 * broken
-    good, seen = stops(runs, wave, heard)
-    print(f"RESULT part {n} take {take} try {t + 1}: off={count} stops={good} [{seen}] {len(wave) / RATE:.1f}s "
-          f"broken={broken} | {shown} | silences {[(round(x, 2), round(y - x, 2)) for x, y in silences(wave)]}", flush=True)
-    soundfile.write(out / f"n{n}-{count + 1000 * (not good):05d}-{take}-{t}.wav", level(wave), RATE)
-    if good and count <= 2:
-        break
+if mine:
+    from bookpod.sounds import Ear
+
+    say, hear, ear = voxcpm(config["model"], Path("books-data") / config["sample"]), whisper(), Ear()
+for i in mine:
+    text, best = plan[i][1], None
+    for t in range(TRIES):
+        if best and time.time() - START > BUDGET:
+            break
+        way, put = WAYS[t % len(WAYS)]
+        wave, faint, broken = whole(say(put(text)))
+        wrong, far, seen = judge(text, wave, broken, hear, ear)
+        print(f"TRY {n}.{i} {t + 1} {way}: {'PASS' if not wrong else wrong} {len(wave) / RATE:.1f}s | {seen}", flush=True)
+        if best is None or (bool(wrong), far) < best[0]:
+            best = ((bool(wrong), far), level(wave), t + 1)
+        if not wrong:
+            break
+    print(f"KEPT {n}.{i} try {best[2]} {'PASS' if not best[0][0] else 'FAIL'} at {(time.time() - START) / 60:.0f} min", flush=True)
+    soundfile.write(out / f"{n}-{i:02d}-{'pass' if not best[0][0] else 'FAIL'}.wav", best[1], RATE)

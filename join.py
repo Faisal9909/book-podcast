@@ -1,19 +1,32 @@
-"""Put the best new reading in place of the first request of parts 1 and 2: python join.py"""
+"""Put the paragraphs and the reciter's verses together: python join.py OUT.wav"""
+import json
+import sys
 from pathlib import Path
 
 import numpy as np
 import soundfile
 
-for n in (1, 2):
-    best = sorted(Path("takes").glob(f"n{n}-*.wav"))[0]
-    print("part", n, "uses", best.name)
-    if int(best.name.split("-")[1]) > 2:
-        raise SystemExit("no reading passed")
-    new, rate = soundfile.read(best, dtype="float32")
-    old, rate2 = soundfile.read(f"part{n}.wav", dtype="float32")
-    assert rate == rate2
-    edges = np.flatnonzero(np.diff(np.concatenate([[1], old != 0, [1]]).astype(int)))
-    long = [(a, b) for a, b in zip(edges[::2], edges[1::2]) if b - a >= rate * 0.79]
-    (_, start), (end, _) = long[:2]  # the pauses put after the verse and after the request
-    print("replaces", round(start / rate, 2), "to", round(end / rate, 2), "with", round(len(new) / rate, 2), "s")
-    soundfile.write(f"part{n}.wav", np.concatenate([old[:start], new, old[end:]]), rate)
+from bookpod.narrate import PAUSE, level, pieces, shorter
+from bookpod.quran import load
+from bookpod.reciter import open_reciter
+from bookpod.synth import trim
+from bookpod.voice import RATE
+from bookpod.vox import SIZE
+
+config = json.loads(Path("config.json").read_text(encoding="utf-8"))["voxcpm"]
+recite = open_reciter(config["reciter"], load(Path("data/quran-simple.txt")), Path("parts/quran"))
+out, failed = [], []
+for n in (1, 2, 3):
+    book = Path("books-data/books/aysar-fatiha/episodes") / f"ep00{n}.json"
+    for i, (kind, text, pause) in enumerate(shorter(pieces(json.loads(book.read_text(encoding="utf-8"))["paragraphs"]), SIZE)):
+        if kind == "verse":
+            wave = level(trim(recite(text), 0.15))
+        else:
+            file = next(Path("takes").glob(f"{n}-{i:02d}-*.wav"))
+            failed += [file.name] * ("FAIL" in file.name)
+            wave = soundfile.read(file, dtype="float32")[0]
+        print(f"AT {sum(map(len, out)) / RATE:.1f}s piece {n}.{i} {kind} {len(wave) / RATE:.1f}s")
+        out += [wave, np.zeros(int(RATE * PAUSE[pause]), np.float32)]
+    out.append(np.zeros(RATE, np.float32))
+soundfile.write(sys.argv[1], np.concatenate(out[:-2]), RATE)
+print("FAILED", failed)

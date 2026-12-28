@@ -95,6 +95,8 @@ def sounds(text: str) -> list[list[tuple[frozenset, bool, str]]]:
                 if stopped:
                     add(["n", "m", "nn"], True)
                 else:
+                    if double and one == "y" and "\u0650" in before:
+                        kinds = {"y", "yy"}
                     add(kinds, False, "" if len(kinds) > 1 or not i or last else ("double" if double else "single"))
             nasal = False
             vowel = next((VOWEL[m] for m in marks if m in VOWEL), None)
@@ -109,14 +111,16 @@ def sounds(text: str) -> list[list[tuple[frozenset, bool, str]]]:
                 elif long:
                     add(vowel * 2, False, "long")
                 elif c == hidden and (SHADDA in marks or not bare.endswith("لله")):
-                    add("aa", False, "long")
+                    add(["a", "aa"])  # the listener writes this long a either way
                     hidden = None
                 elif last:
-                    add([vowel, vowel * 2], True)
+                    add([vowel, vowel * 2], True, "end")
+                elif vowel == "i" and nxt[0] == "ي" and SHADDA in nxt[1]:
+                    add(["i", "ii"])  # iyy and iiy are one sound
                 else:
                     add(vowel, False, "short")
             elif tan:
-                add([tan, tan * 2], True)
+                add([tan, tan * 2], True, "end")
                 add(["n", "m", "nn"], True)
                 nasal = True
             elif c == "ن" and last:
@@ -132,7 +136,7 @@ def changes(word):
     """(what, the word said wrongly) for every sound that can be asked about."""
     out = []
     for i, (kinds, _, ask) in enumerate(word):
-        one = next(iter(kinds))
+        one = min(kinds, key=len)
 
         def put(*new):
             return word[:i] + [(frozenset([k]), False, "") for k in new] + word[i + 1 :]
@@ -141,6 +145,8 @@ def changes(word):
             out += [(f"{one}>{o}", put(o)) for o in SHORTS if o != one] + [(f"{one}>{one * 2}", put(one * 2))]
         elif ask == "long":
             out += [(f"{one}>{one[0]}", put(one[0]))] + [(f"{one}>{o}", put(o)) for o in LONGS if o != one]
+        elif ask == "end":  # it may be left out at a stop, but not be another vowel
+            out += [(f"{one}|>{o}", put(o)) for o in SHORTS if o != one]
         if "stopped" in ask:
             out += [(f"{one}.>{one}{o}", put(one, o)) for o in SHORTS]
         if "single" in ask:
@@ -193,7 +199,7 @@ class Ear:
         from transformers import SeamlessM4TFeatureExtractor, Wav2Vec2BertForCTC
 
         self.torch = torch
-        self.ready = SeamlessM4TFeatureExtractor()  # its own settings are the ones the listener was made with
+        self.ready = SeamlessM4TFeatureExtractor(padding_value=1)  # its own settings are the ones the listener was made with
         self.model = Wav2Vec2BertForCTC.from_pretrained(MODEL).eval()
         vocab = json.loads(Path(hf_hub_download(MODEL, "vocab.json")).read_text(encoding="utf-8"))
         names = {}
