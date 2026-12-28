@@ -32,7 +32,8 @@ def seeds(text: str):
         seed += 7919
 
 
-def voxcpm(name: str, sample: Path):
+def voxcpm(name: str, sample: Path, style: str = ""):
+    """style: how to read, in English. The model follows it only without the sample's words."""
     import soxr
     import torch
     from voxcpm import VoxCPM
@@ -43,8 +44,9 @@ def voxcpm(name: str, sample: Path):
 
     def say(text: str) -> np.ndarray:
         torch.manual_seed(next(turns.setdefault(text, seeds(text))))
-        wave = model.generate(text=" ".join(text.split()), prompt_wav_path=str(sample), prompt_text=words,
-                              reference_wav_path=str(sample), cfg_value=2.0, inference_timesteps=10)
+        text = " ".join(text.split())
+        how = {"text": f"({style}){text}"} if style else {"text": text, "prompt_wav_path": str(sample), "prompt_text": words}
+        wave = model.generate(**how, reference_wav_path=str(sample), cfg_value=2.0, inference_timesteps=10)
         wave = np.asarray(wave, np.float32).squeeze()
         return soxr.resample(wave, model.tts_model.sample_rate, RATE)
 
@@ -59,7 +61,8 @@ def main(argv: list[str]) -> int:
     config = json.loads((here / "config.json").read_text(encoding="utf-8"))["voxcpm"]
     book = Book.open(Path(data), slug)
     recite = open_reciter(config["reciter"], load(here / "data/quran-simple.txt"), Path(parts) / "quran")
-    say, hear, count = voxcpm(config["model"], Path(data) / config["sample"]), whisper(), [0, 0.0]
+    style = read_json(book.dir / "book.json", {}).get("style", "")
+    say, hear, count = voxcpm(config["model"], Path(data) / config["sample"], style), whisper(), [0, 0.0]
 
     def counted(text: str) -> np.ndarray:
         wave = say(text)
@@ -69,7 +72,7 @@ def main(argv: list[str]) -> int:
 
     try:
         wave = record(read_json(book.episode_file(int(n)), {})["paragraphs"], counted, hear, recite,
-                      Path(parts) / "said", config["model"], SIZE, TRIES, TINY, apart=True)
+                      Path(parts) / "said", config["model"] + style, SIZE, TRIES, TINY, apart=True)
     except NotRight as exc:
         print(f"episode {n} was left out: {exc}", flush=True)
         return 1

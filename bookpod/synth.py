@@ -65,16 +65,34 @@ def render_episode(segments: list[Segment], speak: dict, parts: Path, batch: int
     return np.concatenate(out)
 
 
-def trim(wave: np.ndarray, keep: float = 0.03) -> np.ndarray:
-    """Drop the silence a voice leaves at both ends, keeping a few milliseconds."""
+def trim(wave: np.ndarray, keep: float = 0.03, soft: float = 0.3) -> np.ndarray:
+    """Drop the silence a voice leaves at both ends, and keep the whole of the first and last sounds.
+
+    A closing h or hamza is far quieter than the word before it, so past the last loud point the wave
+    is followed down until it is really quiet, for `soft` seconds at most, and then faded out."""
     if not len(wave):
         return wave
     level = np.abs(wave)
-    loud = np.where(level > max(level.max() * 0.03, 1e-4))[0]
+    top = level.max()
+    loud = np.where(level > max(top * 0.03, 1e-4))[0]
     if not len(loud):
         return wave[:0]
-    pad = int(RATE * keep)
-    return wave[max(0, loud[0] - pad) : loud[-1] + pad]
+    pad, step, quiet = int(RATE * keep), int(RATE * 0.01), max(top * 0.003, 1e-5)
+
+    def follow(at: int, way: int) -> int:
+        for _ in range(int(soft / 0.01)):
+            block = wave[at : at + step] if way > 0 else wave[max(0, at - step) : at]
+            if not len(block) or float(np.sqrt(np.square(block).mean())) < quiet:
+                break
+            at += way * step
+        return at
+
+    out = wave[max(0, follow(loud[0], -1) - pad) : follow(loud[-1] + 1, 1) + pad].copy()
+    edge = min(int(RATE * 0.015), len(out) // 2)
+    if edge:
+        out[:edge] *= np.linspace(0, 1, edge, dtype=out.dtype)
+        out[-edge:] *= np.linspace(1, 0, edge, dtype=out.dtype)
+    return out
 
 
 # ---------------------------------------------------------------- the two voices

@@ -94,15 +94,3 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           N: ${{ matrix.n }}
         run: gh release upload "$SLUG" "$(python3 -m bookpod.todo name books-data "$SLUG" "$N")" -R "$DATA_REPO" --clobber
-
-  publish:
-    needs: [plan, voice]
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
-    permissions:
-      contents: write
-      pages: write
-      id-token: write
-      actions: write
-    uses: ./.github/workflows/publish.yml
-    with:
-      slug: ${{ inputs.slug }}
