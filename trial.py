@@ -1,5 +1,5 @@
 """Record a passage paragraph by paragraph in the narrator of the book channels:
-python trial.py N SLOT SLOTS OUT
+python trial.py N.PARAGRAPH OUT
 
 A reading is kept only when its words, its sounds, the stops after the words being explained and its
 ending are all right. A paragraph that never comes out right is reported and is not published.
@@ -15,7 +15,6 @@ import soundfile
 
 from bookpod.listen import compare, faults, stray, whisper
 from bookpod.narrate import level, pieces, shorter
-from bookpod.textnorm import strip_diacritics, words
 from bookpod.voice import RATE
 from bookpod.vox import SIZE, voxcpm
 
@@ -57,36 +56,27 @@ def silences(wave):
     return out
 
 
-def stops(runs, wave, heard):
-    """Whether every word being explained is followed by a silence, with sound on both sides of it."""
-    a, _, ops = compare(" ".join(runs), heard)
-    at = {i1 + k: j1 + k for _, i1, i2, j1, j2 in ops if i2 - i1 == j2 - j1 for k in range(i2 - i1)}
-    seen, good, before = [], True, 0
-    for run in runs:
-        head, colon, rest = run.partition(": ")
-        if colon and rest:
-            i = before + len(words(head)) - 1
-            j = at.get(i)
-            if j is None or j + 1 >= len(heard):
-                seen.append(f"{a[i]}: not found")
-                good = False
-            else:
-                x, y = heard[j].start, heard[j + 1].end
-                gaps = [g for g in silences(wave) if g[0] - x >= 0.2 and y - g[1] >= 0.15]
-                seen.append(f"{a[i]}: {gaps[0][1] - gaps[0][0]:.2f}s" if gaps else f"{a[i]}: JOINED")
-                good = good and bool(gaps)
-        before += len(words(run))
-    return good, "; ".join(seen)
+def stop(text, wave, ear):
+    """The silence after the words being explained, None when there are none to explain."""
+    head, colon, rest = text.partition(": ")
+    if not colon or not rest.strip():
+        return None
+    x, y = ear.gap(wave, text, len([w for w in head.split() if any(c.isalpha() for c in w)]) - 1)
+    return max([b - a for a, b in silences(wave) if a >= x - 0.15 and b <= y + 0.2], default=0.0)
 
 
+# how the text is put to the narrator, in turn; without its marks it was never read right
+WAYS = [("marked", ". "), ("marked...", "... ")]
 
-def bare(text):
-    return strip_diacritics(text)
 
-
-# how the text is put to the narrator, in turn: it does not always heed the marks
-WAYS = [("marked", lambda t: t.replace(": ", ". ", 1)), ("bare", lambda t: bare(t).replace(": ", ". ", 1)),
-        ("marked...", lambda t: t.replace(": ", "... ", 1))]
+def put(text, way, ends):
+    """The text for the narrator. A word that keeps getting a wrong ending before a comma is given a
+    stopped one, as a reader pausing there would."""
+    for word in ends:
+        bare = word.rstrip("،.؛:")
+        if bare != word:
+            text = text.replace(word, bare.rstrip("\u064e\u064f\u0650") + "\u0652" + word[len(bare):])
+    return text.replace(": ", way, 1)
 
 
 def judge(text, wave, broken, hear, ear):
@@ -96,9 +86,9 @@ def judge(text, wave, broken, hear, ear):
     wrong = [f"words: {f}" for f in faults(text, heard)] + (["stray sound"] if stray(wave, heard) else [])
     want, got = "".join(a), "".join(b)
     lost = max(len(want), len(got)) - sum(m.size for m in SequenceMatcher(None, want, got, autojunk=False).get_matching_blocks())
-    good, seen = stops([text], wave, heard)
-    if not good:
-        wrong.append(f"no stop: {seen}")
+    pause = stop(text, wave, ear)
+    if pause is not None and pause < 0.2:
+        wrong.append(f"no stop after the words explained: {pause:.2f}s")
     long = [round(y - x, 2) for x, y in silences(wave) if y - x > 1.2]
     if long:
         wrong.append(f"long silence {long}")
@@ -112,31 +102,44 @@ def judge(text, wave, broken, hear, ear):
     if fit < -0.12:
         wrong.append(f"far from the text: {fit:.2f}")
     near = sorted((round(gain, 1), names[n], what) for n, what, gain in found)[-2:]
-    return wrong, len(wrong) * 10 + len(bad) * 5 + lost, f"letters off {lost} | fit {fit:.3f} | {len(found)} sounds asked, nearest {near} | {sound}"
+    ends = [names[n] for n, what, gain in found if "|" in what and gain > CLEAR]
+    return wrong, len(wrong) * 10 + len(bad) * 5 + lost, ends, f"stop {pause if pause is None else round(pause, 2)} | letters off {lost} | fit {fit:.3f} | {len(found)} sounds asked, nearest {near} | {sound}"
 
 
-n, slot, slots, out = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4])
+def paragraphs(n):
+    book = Path("books-data/books/aysar-fatiha/episodes") / f"ep00{n}.json"
+    return shorter(pieces(json.loads(book.read_text(encoding="utf-8"))["paragraphs"]), SIZE)
+
+
+from bookpod.sounds import Ear
+
+where, out = sys.argv[1], Path(sys.argv[2])
+hear, ear = whisper(), Ear()
+if where == "again":  # hear readings already kept: python trial.py again DIR
+    failed = []
+    for file in sorted(out.glob("*-pass.wav")):
+        n, i = map(int, file.stem.split("-")[:2])
+        wrong, _, _, seen = judge(paragraphs(n)[i][1], soundfile.read(file, dtype="float32")[0], False, hear, ear)
+        failed += [file.stem] * bool(wrong)
+        print(f"AGAIN {n}.{i} {wrong or 'PASS'} | {seen}", flush=True)
+    print("AGAIN FAILED", failed)
+    sys.exit()
+n, i = map(int, where.split("."))
 config = json.loads(Path("config.json").read_text(encoding="utf-8"))["voxcpm"]
-book = Path("books-data/books/aysar-fatiha/episodes")
-plan = shorter(pieces(json.loads((book / f"ep00{n}.json").read_text(encoding="utf-8"))["paragraphs"]), SIZE)
-mine = [i for i, (kind, *_) in enumerate(plan) if kind == "prose"][slot::slots]
+say = voxcpm(config["model"], Path("books-data") / config["sample"])
 out.mkdir()
-if mine:
-    from bookpod.sounds import Ear
-
-    say, hear, ear = voxcpm(config["model"], Path("books-data") / config["sample"]), whisper(), Ear()
-for i in mine:
-    text, best = plan[i][1], None
-    for t in range(TRIES):
-        if best and time.time() - START > BUDGET:
-            break
-        way, put = WAYS[t % len(WAYS)]
-        wave, faint, broken = whole(say(put(text)))
-        wrong, far, seen = judge(text, wave, broken, hear, ear)
-        print(f"TRY {n}.{i} {t + 1} {way}: {'PASS' if not wrong else wrong} {len(wave) / RATE:.1f}s | {seen}", flush=True)
-        if best is None or (bool(wrong), far) < best[0]:
-            best = ((bool(wrong), far), level(wave), t + 1)
-        if not wrong:
-            break
-    print(f"KEPT {n}.{i} try {best[2]} {'PASS' if not best[0][0] else 'FAIL'} at {(time.time() - START) / 60:.0f} min", flush=True)
-    soundfile.write(out / f"{n}-{i:02d}-{'pass' if not best[0][0] else 'FAIL'}.wav", best[1], RATE)
+text, best, ends = paragraphs(n)[i][1], None, set()
+for t in range(TRIES):
+    if best and time.time() - START > BUDGET:
+        break
+    way, mark = WAYS[t % len(WAYS)]
+    wave, faint, broken = whole(say(put(text, mark, ends)))
+    wrong, far, bad, seen = judge(text, wave, broken, hear, ear)
+    print(f"TRY {n}.{i} {t + 1} {way} {sorted(ends)}: {'PASS' if not wrong else wrong} {len(wave) / RATE:.1f}s | {seen}", flush=True)
+    ends |= set(bad)
+    if best is None or (bool(wrong), far) < best[0]:
+        best = ((bool(wrong), far), level(wave), t + 1)
+    if not wrong:
+        break
+print(f"KEPT {n}.{i} try {best[2]} {'PASS' if not best[0][0] else 'FAIL'} at {(time.time() - START) / 60:.0f} min", flush=True)
+soundfile.write(out / f"{n}-{i:02d}-{'pass' if not best[0][0] else 'FAIL'}.wav", best[1], RATE)

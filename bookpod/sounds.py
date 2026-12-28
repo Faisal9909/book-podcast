@@ -117,6 +117,8 @@ def sounds(text: str) -> list[list[tuple[frozenset, bool, str]]]:
                     add([vowel, vowel * 2], True, "end")
                 elif vowel == "i" and nxt[0] == "ي" and SHADDA in nxt[1]:
                     add(["i", "ii"])  # iyy and iiy are one sound
+                elif vowel == "a" and i == 0 and bare[1:] == "الله":
+                    add(["a", "aa"])  # the listener hears the long a of the name in it
                 else:
                     add(vowel, False, "short")
             elif tan:
@@ -192,6 +194,46 @@ def ctc(probs: np.ndarray, line, number: dict[str, int], blank: int) -> float:
     return float(total + np.log(done)) if done > 0 else -np.inf
 
 
+def align(probs: np.ndarray, line, number: dict[str, int], blank: int) -> list[tuple[int, int] | None]:
+    """The frames in which each sound of the line is said, on the likeliest path."""
+    logs = np.log(np.maximum(probs, 1e-12))
+    arcs = []
+    for start in range(len(line)):
+        for j in range(start, len(line)):
+            arcs += [(start, j + 1, number[k]) for k in line[j][0] if k in number]
+            if not line[j][1]:
+                break
+    arcs = np.array(arcs)
+    start, end, token = arcs.T
+    size, count = len(line) + 1, len(arcs)
+    # states: a quiet one at every place, then one for every arc
+    best = np.full(size + count, -np.inf)
+    best[0] = 0
+    back = np.zeros((len(probs), size + count), int)
+    ending = [np.flatnonzero(end == k) for k in range(size)]
+    for f, row in enumerate(logs):
+        new = np.empty_like(best)
+        for k in range(size):
+            choices = np.concatenate([[k], size + ending[k]])
+            at = choices[best[choices].argmax()]
+            new[k], back[f, k] = best[at] + row[blank], at
+        for a in range(count):
+            before = [size + b for b in ending[start[a]] if token[b] != token[a]]
+            choices = np.array([size + a, start[a], *before])
+            at = choices[best[choices].argmax()]
+            new[size + a], back[f, size + a] = best[at] + row[token[a]], at
+        best = new
+    last = [k for k in range(size) if all(x[1] for x in line[k:])]
+    ends = np.array([*last, *(size + a for a in range(count) if end[a] in last)])
+    state, said = ends[best[ends].argmax()], [None] * len(line)
+    for f in range(len(probs) - 1, -1, -1):
+        if state >= size:
+            k = end[state - size] - 1
+            said[k] = (f, said[k][1] if said[k] else f)
+        state = back[f, state]
+    return said
+
+
 class Ear:
     def __init__(self):
         import torch
@@ -232,3 +274,11 @@ class Ear:
         return self.heard(probs), base / len(probs), [
             (n, what, score(said[:n] + [other] + said[n + 1 :]) - base)
             for n, word in enumerate(said) for what, other in changes(word)]
+
+    def gap(self, wave: np.ndarray, text: str, after: int) -> tuple[float, float]:
+        """The seconds in which word number `after` was last heard, and the next word first."""
+        probs, said = self.probs(wave), sounds(text)
+        spots = align(probs, [s for w in said for s in w], self.number, self.number[""])
+        edge = sum(map(len, said[: after + 1]))
+        frame = len(wave) / RATE / len(probs)
+        return max(s[1] for s in spots[:edge] if s) * frame, min(s[0] for s in spots[edge:] if s) * frame
