@@ -5,14 +5,16 @@ on:
     branches: [aysar-trial]
 permissions:
   contents: read
+  actions: read
 jobs:
   voice:
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3]
+        n: [1, 2]
+        take: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -27,18 +29,23 @@ jobs:
           pip install -q -r vox-requirements.txt
       - name: Record
         run: |
-          sed -i '/^1|1|/d' data/quran-simple.txt  # so a verse 1:3 quote is not cut out of the basmala
-          python trial.py ${{ matrix.n }} part${{ matrix.n }}.wav
+          python trial.py ${{ matrix.n }} ${{ matrix.take }} takes
       - uses: actions/upload-artifact@v4
-        with: { name: "part${{ matrix.n }}", path: "part${{ matrix.n }}.wav", retention-days: 3 }
+        with: { name: "take-${{ matrix.n }}-${{ matrix.take }}", path: takes, retention-days: 3 }
   join:
     needs: voice
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { merge-multiple: true }
+        with: { pattern: "take-*", path: takes, merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "part*", merge-multiple: true, run-id: 52342943317, github-token: "${{ github.token }}" }
       - run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg libsndfile1
+          pip install -q numpy soundfile
+          python join.py
           ffmpeg -v error -y -i part1.wav -i part2.wav -i part3.wav -filter_complex "[0:a]apad=pad_dur=1[a];[1:a]apad=pad_dur=1[b];[a][b][2:a]concat=n=3:v=0:a=1" -ac 1 -b:a 96k sample.mp3
           ffprobe -v error -show_entries format=duration -of csv=p=0 sample.mp3
           ffmpeg -hide_banner -i sample.mp3 -af silencedetect=n=-45dB:d=2,volumedetect -f null - 2>&1 | grep -E "silence_|mean_volume|max_volume"
