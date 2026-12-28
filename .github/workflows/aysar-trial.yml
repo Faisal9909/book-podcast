@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix: { n: [1, 2] }
+      matrix: { job: ["takes 1", "takes 2", "part 1", "part 2", "part 3", "quran 0"] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -21,5 +21,8 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install -q "onnx-asr[cpu,hub]==0.13.0" soundfile soxr==1.1.0 numpy
       - uses: actions/download-artifact@v4
-        with: { pattern: "take-${{ matrix.n }}-*", path: takes, merge-multiple: true, run-id: 52384166655, github-token: "${{ github.token }}" }
-      - run: PYTHONIOENCODING=utf-8 python probe.py ${{ matrix.n }}
+        with: { pattern: "take-*", path: takes, merge-multiple: true, run-id: 52384166655, github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "part*", merge-multiple: true, run-id: 52342943317, github-token: "${{ github.token }}" }
+      - run: which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+      - run: PYTHONIOENCODING=utf-8 python probe.py ${{ matrix.job }}

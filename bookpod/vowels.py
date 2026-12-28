@@ -44,43 +44,44 @@ def signs(text: str) -> list[list[Sign]]:
     return out
 
 
-def changed(word: list[Sign]) -> list[tuple[str, list[Sign]]]:
-    """(what was changed, the word so changed); the changed sign has to be heard, so it is not optional."""
+def changed(word: list[Sign]) -> list[tuple[str, list[Sign], list[Sign]]]:
+    """(what is asked, the word as written, the word changed). The sign asked about has to be heard in
+    both: the listener mostly leaves marks out, and an optional one would win by not being there."""
     out = []
     letters = [i for i, s in enumerate(word) if s.char not in MARKS]
     for n, i in enumerate(letters):
-        end = letters[n + 1] if n + 1 < len(letters) else len(word)
-        marks = [s.char for s in word[i + 1 : end]]
         last = n == len(letters) - 1
+        end = len(word) if last else letters[n + 1]
+        marks = [s.char for s in word[i + 1 : end]]
         vowel = next((m for m in marks if m in SHORT), None)
-        after = word[end].char if not last else ""
-        if vowel and not last:  # a stop drops the last vowel, and then nothing can be said about it
+        after = "" if last else word[end].char
+
+        def put(new):
+            return word[: i + 1] + [Sign(m) for m in new] + word[end:]
+
+        name, place = word[i].char, "end " if last else ""
+        long = vowel and (after == LONG[vowel] or (vowel == FATHA and after == "ى"))
+        if vowel and not long:
             for other in SHORT.replace(vowel, ""):
-                if after == LONG[vowel]:
-                    continue
-                out.append((f"{word[i].char}: {vowel}>{other}", word[: i + 1]
-                            + [Sign(m, m != vowel) if m != vowel else Sign(other) for m in marks] + word[end:]))
-            if after in LONG.values() and after == LONG[vowel]:
-                bare = not any(s.char in MARKS for s in word[end + 1 : end + 2])
-                if bare and end + 1 < len(word):
-                    out.append((f"{word[i].char}: long>short", word[:end] + word[end + 1 :]))
-            elif after != "ى":
-                out.append((f"{word[i].char}: short>long", word[:end] + [Sign(LONG[vowel])] + word[end:]))
-        elif vowel:
-            for other in SHORT.replace(vowel, ""):
-                out.append((f"END {word[i].char}: {vowel}>{other}", word[: i + 1]
-                            + [Sign(other) if m == vowel else Sign(m, True) for m in marks]))
+                out.append((f"vowel {place}{name}: {vowel}>{other}", put(marks), put([other if m == vowel else m for m in marks])))
+        if vowel and not last:
+            if not long:
+                out.append((f"longer {name}", word, word[:end] + [Sign(LONG[vowel])] + word[end:]))
+            elif after != "ى" and end + 1 < len(word) and word[end + 1].char not in MARKS:
+                out.append((f"shorter {name}", word, word[:end] + word[end + 1 :]))
         if SUKUN in marks and not last:
             for other in SHORT:
-                out.append((f"{word[i].char}: sukun>{other}", word[: i + 1] + [Sign(other)] + word[end:]))
-        if SHADDA not in marks and vowel and 0 < n and not last:
-            out.append((f"{word[i].char}: single>double", word[: i + 1] + [Sign(SHADDA)] + word[i + 1 :]))
+                out.append((f"sukun {name}: >{other}", put(marks), put([other])))
+        if vowel and n and not last and not long:
+            other = [vowel] if SHADDA in marks else [SHADDA, vowel]
+            out.append((f"{'single' if SHADDA in marks else 'double'} {name}", put(marks), put(other)))
     return out
 
 
 class Listener:
     def __init__(self, vocab: dict[int, str], logits):
         self.tokens = {}
+        vocab = {n: t.replace(" ", SPACE) for n, t in vocab.items()}
         for n, t in vocab.items():
             if t == "<blk>":
                 self.blank = n
@@ -162,12 +163,16 @@ class Listener:
                 out += [Sign(SPACE), *word, *(Sign(c, True) for c in STOPS)]
             return out
 
-        base = self.score(probs, line(said))
-        found = []
+        base, found, known = self.score(probs, line(said)), [], {}
         for n, word in enumerate(said):
-            for what, other in changed(word):
-                gain = self.score(probs, line(said[:n] + [other] + said[n + 1 :])) - base
-                found.append((n, "".join(s.char for s in word), what, gain))
+            for what, *both in changed(word):
+                scores = []
+                for one in both:
+                    key = (n, tuple(one))
+                    if key not in known:
+                        known[key] = self.score(probs, line(said[:n] + [one] + said[n + 1 :]))
+                    scores.append(known[key])
+                found.append((n, "".join(s.char for s in word), what, scores[1] - scores[0]))
         return self.heard(probs), base / len(probs), found
 
 
