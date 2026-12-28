@@ -97,6 +97,9 @@ def whisper(model: str = "large-v3-turbo"):
 
         pieces, _ = state["model"].transcribe(soxr.resample(wave, RATE, 16000), language="ar", beam_size=5,
                                               word_timestamps=True, condition_on_previous_text=False, vad_filter=True)
-        return [Word(w.word, w.start, w.end) for p in pieces for w in p.words if words(w.word)]
+        try:
+            return [Word(w.word, w.start, w.end) for p in pieces for w in p.words if words(w.word)]
+        except IndexError:  # the listener's own fault on a piece without words; read again from another seed
+            return []
 
     return hear
