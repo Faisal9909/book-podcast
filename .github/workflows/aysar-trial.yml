@@ -1,53 +1,25 @@
-# A voice trial of one short passage. It publishes nothing.
-name: aysar-trial
+# Tries the vowel listener on readings already made. It publishes nothing.
+name: aysar-check
 on:
   push:
-    branches: [aysar-trial]
+    branches: [aysar-check]
 permissions:
   contents: read
   actions: read
 jobs:
-  voice:
+  hear:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix:
-        n: [1, 2]
-        take: [0, 1, 2, 3, 4, 5]
+      matrix: { n: [1, 2] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with: { ref: books, path: books-data, persist-credentials: false }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - name: Install
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg libsndfile1
-          pip install -q torch==2.8.0 torchaudio==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install -q -r vox-requirements.txt
-      - name: Record
-        run: |
-          python trial.py ${{ matrix.n }} ${{ matrix.take }} takes
-      - uses: actions/upload-artifact@v4
-        with: { name: "take-${{ matrix.n }}-${{ matrix.take }}", path: takes, retention-days: 3 }
-  join:
-    needs: voice
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
+      - run: pip install -q "onnx-asr[cpu,hub]==0.13.0" soundfile soxr==1.1.0 numpy
       - uses: actions/download-artifact@v4
-        with: { pattern: "take-*", path: takes, merge-multiple: true }
-      - uses: actions/download-artifact@v4
-        with: { pattern: "part*", merge-multiple: true, run-id: 52342943317, github-token: "${{ github.token }}" }
-      - run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg libsndfile1
-          pip install -q numpy soundfile
-          python join.py
-          ffmpeg -v error -y -i part1.wav -i part2.wav -i part3.wav -filter_complex "[0:a]apad=pad_dur=1[a];[1:a]apad=pad_dur=1[b];[a][b][2:a]concat=n=3:v=0:a=1" -ac 1 -b:a 96k sample.mp3
-          ffprobe -v error -show_entries format=duration -of csv=p=0 sample.mp3
-          ffmpeg -hide_banner -i sample.mp3 -af silencedetect=n=-45dB:d=2,volumedetect -f null - 2>&1 | grep -E "silence_|mean_volume|max_volume"
-      - uses: actions/upload-artifact@v4
-        with: { name: sample, path: sample.mp3, retention-days: 3 }
+        with: { pattern: "take-${{ matrix.n }}-*", path: takes, merge-multiple: true, run-id: 52384166655, github-token: "${{ github.token }}" }
+      - run: PYTHONIOENCODING=utf-8 python probe.py ${{ matrix.n }}
