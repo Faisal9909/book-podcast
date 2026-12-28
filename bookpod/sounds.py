@@ -4,7 +4,9 @@ Whisper writes bare letters, so a wrong vowel passes it. This listener writes so
 is turned into sounds, and for every vowel and doubling it is asked which is likelier in the recording:
 the word as written, or the same word with that one sound changed.
 """
+import json
 import re
+from pathlib import Path
 
 import numpy as np
 
@@ -187,12 +189,13 @@ def ctc(probs: np.ndarray, line, number: dict[str, int], blank: int) -> float:
 class Ear:
     def __init__(self):
         import torch
-        from transformers import Wav2Vec2BertForCTC, Wav2Vec2BertProcessor
+        from huggingface_hub import hf_hub_download
+        from transformers import SeamlessM4TFeatureExtractor, Wav2Vec2BertForCTC
 
         self.torch = torch
-        self.ready = Wav2Vec2BertProcessor.from_pretrained(MODEL).feature_extractor
+        self.ready = SeamlessM4TFeatureExtractor()  # its own settings are the ones the listener was made with
         self.model = Wav2Vec2BertForCTC.from_pretrained(MODEL).eval()
-        vocab = Wav2Vec2BertProcessor.from_pretrained(MODEL).tokenizer.get_vocab()
+        vocab = json.loads(Path(hf_hub_download(MODEL, "vocab.json")).read_text(encoding="utf-8"))
         names = {}
         for token, n in vocab.items():
             quiet = token in ("[PAD]", "|", "sil", "[UNK]", "<s>", "</s>")
