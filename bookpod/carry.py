@@ -2,19 +2,17 @@
 
 python -m bookpod.carry DATA SLUG RELEASE OUT BASE_URL
 
-Writes OUT/SLUG/*.mp3 and OUT/SLUG.json, the list the other channel reads. Stops if any episode
-has no recording of its present text, so a channel is never replaced by part of a book.
+Writes OUT/SLUG/*.mp3 and OUT/SLUG.json, their list. Book text stays on the books branch only.
+Stops if any episode has no recording of its present text, so a channel is never
+replaced by part of a book.
 """
 import hashlib
 import json
-import re
 import shutil
 import sys
 from pathlib import Path
 
 from .store import Book, read_json
-
-MARKS = re.compile("[\u064b-\u0652\u0670]")
 
 
 def seconds(mp3: Path) -> int:
@@ -38,7 +36,6 @@ def carry(book: Book, release: Path, out: Path, base_url: str, length=seconds) -
             "id": "imp-" + hashlib.sha1(f"{book.slug}/{name}".encode()).hexdigest()[:16],
             "n": n,
             "title": episode["title"],
-            "text": MARKS.sub("", "\n\n".join(episode["paragraphs"])),
             "url": f"{base_url}/{book.slug}/{name}",
             "bytes": (folder / name).stat().st_size,
             "duration": length(folder / name),

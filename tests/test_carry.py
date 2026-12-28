@@ -28,7 +28,7 @@ class Carry(unittest.TestCase):
         listed = json.loads((self.out / f"{self.book.slug}.json").read_text(encoding="utf-8"))
         self.assertEqual([e["n"] for e in listed], [1, 2])
         self.assertEqual(listed[1]["bytes"], 6)
-        self.assertEqual(listed[0]["text"], "نص\n\n1")
+        self.assertNotIn("text", listed[0])
         self.assertEqual(listed[0]["url"], f"https://x/{self.book.slug}/{self.book.audio_name(1)}")
         self.assertEqual(len(list((self.out / self.book.slug).iterdir())), 2)
         self.assertEqual(len({e["id"] for e in listed}), 2)
