@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        piece: ["2.3", "2.6", "2.8", "3.6", "3.8", "again"]
+        piece: ["2.8"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -47,6 +47,9 @@ jobs:
         with: { python-version: "3.12" }
       - uses: actions/download-artifact@v4
         with: { pattern: "take-*", path: takes, merge-multiple: true, run-id: 52392961389, github-token: "${{ github.token }}" }
+      - run: rm takes/*-FAIL.wav
+      - uses: actions/download-artifact@v4
+        with: { pattern: "take-*", path: takes, merge-multiple: true, run-id: 52401156307, github-token: "${{ github.token }}" }
       - run: rm takes/*-FAIL.wav
       - uses: actions/download-artifact@v4
         with: { pattern: "take-*", path: takes, merge-multiple: true }

@@ -69,14 +69,24 @@ def stop(text, wave, ear):
 WAYS = [("marked", ". "), ("marked...", "... ")]
 
 
-def put(text, way, ends):
-    """The text for the narrator. A word that keeps getting a wrong ending before a comma is given a
-    stopped one, as a reader pausing there would."""
-    for word in ends:
-        bare = word.rstrip("،.؛:")
-        if bare != word:
-            text = text.replace(word, bare.rstrip("\u064e\u064f\u0650") + "\u0652" + word[len(bare):])
-    return text.replace(": ", way, 1)
+def parts(text, ends):
+    """The text cut at the commas after words that keep getting a wrong ending: said last, a word is
+    stopped on, as a reader pausing there would."""
+    out = [[]]
+    for word in text.split():
+        out[-1].append(word)
+        if word in ends and word[-1] in "،؛.":
+            out.append([])
+    return [" ".join(p) for p in out if p]
+
+
+def read(text, mark, ends, say):
+    waves, faint, broken = [], 0.0, False
+    for part in parts(text, ends):
+        wave, less, cut = whole(say(part.replace(": ", mark, 1)))
+        waves += [level(wave), np.zeros(RATE // 8, np.float32)]
+        faint, broken = max(faint, less), broken or cut
+    return np.concatenate(waves[:-1]), faint, broken
 
 
 def judge(text, wave, broken, hear, ear):
@@ -133,7 +143,7 @@ for t in range(TRIES):
     if best and time.time() - START > BUDGET:
         break
     way, mark = WAYS[t % len(WAYS)]
-    wave, faint, broken = whole(say(put(text, mark, ends)))
+    wave, faint, broken = read(text, mark, ends, say)
     wrong, far, bad, seen = judge(text, wave, broken, hear, ear)
     print(f"TRY {n}.{i} {t + 1} {way} {sorted(ends)}: {'PASS' if not wrong else wrong} {len(wave) / RATE:.1f}s | {seen}", flush=True)
     ends |= set(bad)
