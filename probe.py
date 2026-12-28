@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 import numpy as np, soundfile
 from bookpod.narrate import pieces, requests, shorter, spans
-from bookpod.vowels import listener
+from bookpod.sounds import Ear
 kind, n = sys.argv[1:]
 jobs = []
 if kind == "quran":
@@ -32,18 +32,21 @@ else:
         for w, o in zip(waves, owners):
             g = next((g for g in groups if g[0] == o), [o])
             jobs.append((f"part{n}#{o}{plan[o][0]}", w, " ".join(plan[i][1] for i in g)))
-ear = listener()
+ear = Ear()
 lost, asked, items = Counter(), Counter(), defaultdict(list)
 for name, wave, text in jobs:
     t = time.time()
     heard, base, found = ear.compare(wave, text)
-    for k, w, c, g in found:
-        asked[c.split()[0] + (" end" if " end " in c else "")] += 1; lost[c.split()[0] + (" end" if " end " in c else "")] += g > 0
-        items[k, w, c].append(round(g, 1))
-    print(f"== {name} {len(wave)/24000:.1f}s fit={base:.2f} took {time.time()-t:.0f}s")
+    all_words = [w for w in text.split() if any(c.isalpha() for c in w)]
+    for k, c, g in found:
+        a, b = c.split(">")
+        key = "stopped" if "." in a else "length" if a[0] == b[0] and a in ("a", "i", "u", "aa", "ii", "uu") else "vowel" if a in ("a", "i", "u", "aa", "ii", "uu") else "doubling"
+        asked[key] += 1; lost[key] += g > 0
+        items[k, all_words[k], c].append(round(g, 1))
+    print(f"== {name} {len(wave)/24000:.1f}s fit={base:.3f} took {time.time()-t:.0f}s")
     print("HEARD", heard)
-    print("LOST", [(k, w, c, round(g, 1)) for k, w, c, g in sorted(found, key=lambda x: -x[3]) if g > 0 and " end " not in c][:18])
+    print("LOST", [(k, all_words[k], c, round(g, 1)) for k, c, g in sorted(found, key=lambda x: -x[2]) if g > 0])
 print("TALLY", {k: f"{lost[k]}/{asked[k]}" for k in asked})
 if kind == "takes":
     for (k, w, c), g in sorted(items.items(), key=lambda x: -np.median(x[1])):
-        if np.median(g) > -1 and " end " not in c or c in ("longer م",) and w.replace("ال", "").startswith("م") and "ك" in w: print("ITEM", k, w, c, g)
+        if sum(x > 0 for x in g) >= 2: print("ITEM", k, w, c, g)

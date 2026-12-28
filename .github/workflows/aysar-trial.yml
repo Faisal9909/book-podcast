@@ -19,7 +19,7 @@ jobs:
         with: { ref: books, path: books-data, persist-credentials: false }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install -q "onnx-asr[cpu,hub]==0.13.0" soundfile soxr==1.1.0 numpy
+      - run: pip install -q torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu && pip install -q "transformers<5" soundfile soxr==1.1.0 numpy
       - uses: actions/download-artifact@v4
         with: { pattern: "take-*", path: takes, merge-multiple: true, run-id: 52384166655, github-token: "${{ github.token }}" }
       - uses: actions/download-artifact@v4
