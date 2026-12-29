@@ -20,7 +20,7 @@ from bookpod.vox import SIZE, voxcpm
 from trial_tools import STEP, closed, loudness, whole
 
 TRIES, BUDGET, START = 10, 70 * 60, time.time()
-CLEAR = 0.5  # a wrong sound has to be this much likelier than the written one
+CLEAR = 0.0  # was 0.5; a wrong sound has to be this much likelier than the written one
 
 
 def silences(wave):
