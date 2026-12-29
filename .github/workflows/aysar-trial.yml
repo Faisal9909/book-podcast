@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        piece: ["2.8"]
+        piece: ["sukun", "none", "fatha", "kasra", "alone", "karim"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -32,12 +32,13 @@ jobs:
       - uses: actions/download-artifact@v4
         if: matrix.piece == 'again'
         with: { pattern: "take-*", path: takes, merge-multiple: true, run-id: 52392961389, github-token: "${{ github.token }}" }
-      - run: PYTHONIOENCODING=utf-8 python trial.py ${{ matrix.piece }} takes
+      - run: PYTHONIOENCODING=utf-8 python probe.py ${{ matrix.piece }} takes
       - uses: actions/upload-artifact@v4
         if: matrix.piece != 'again'
         with: { name: "take-${{ matrix.piece }}", path: takes, retention-days: 5 }
   join:
     needs: voice
+    if: false
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
