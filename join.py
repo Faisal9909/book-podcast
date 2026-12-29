@@ -16,8 +16,8 @@ from bookpod.vox import SIZE
 config = json.loads(Path("config.json").read_text(encoding="utf-8"))["voxcpm"]
 recite = open_reciter(config["reciter"], load(Path("data/quran-simple.txt")), Path("parts/quran"))
 out, failed = [], []
-for n in (1, 2, 3):
-    book = Path("books-data/books/aysar-fatiha/episodes") / f"ep00{n}.json"
+for n in (1, 2):
+    book = Path("books-data/books/aysar-yasin/episodes") / f"ep00{n}.json"
     for i, (kind, text, pause) in enumerate(shorter(pieces(json.loads(book.read_text(encoding="utf-8"))["paragraphs"]), SIZE)):
         if kind == "verse":
             wave = level(trim(recite(text), 0.15))

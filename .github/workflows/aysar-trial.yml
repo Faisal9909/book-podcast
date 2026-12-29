@@ -7,13 +7,25 @@ permissions:
   contents: read
   actions: read
 jobs:
+  verses:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: books, path: books-data, persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg libsndfile1
+          pip install -q numpy soundfile soxr
+          python verses.py
   voice:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        piece: ["again"]
+        piece: ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "2.0", "2.2", "2.4", "2.6", "2.8", "2.10", "2.12", "2.13", "2.15", "2.17"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -29,15 +41,6 @@ jobs:
       - name: Memory
         run: |
           sudo swapoff -a && sudo rm -f /mnt/swapfile && sudo fallocate -l 12G /swap2 && sudo chmod 600 /swap2 && sudo mkswap /swap2 && sudo swapon /swap2; free -g
-      - uses: actions/download-artifact@v4
-        with: { pattern: "take-*", path: takes, merge-multiple: true, run-id: 52392961389, github-token: "${{ github.token }}" }
-      - run: rm takes/*-FAIL.wav
-      - uses: actions/download-artifact@v4
-        with: { pattern: "take-*", path: takes, merge-multiple: true, run-id: 52401156307, github-token: "${{ github.token }}" }
-      - run: rm takes/*-FAIL.wav
-      - uses: actions/download-artifact@v4
-        with: { pattern: "take-2.8", path: takes, merge-multiple: true, run-id: 52418839190, github-token: "${{ github.token }}" }
-      - run: ls takes && test $(ls takes | wc -l) = 24
       - run: PYTHONIOENCODING=utf-8 python trial.py ${{ matrix.piece }} takes
       - uses: actions/upload-artifact@v4
         with: { name: "take-${{ matrix.piece }}", path: takes, retention-days: 5 }

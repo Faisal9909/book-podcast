@@ -126,7 +126,7 @@ def judge(text, wave, broken, hear, ear):
 
 
 def paragraphs(n):
-    book = Path("books-data/books/aysar-fatiha/episodes") / f"ep00{n}.json"
+    book = Path("books-data/books/aysar-yasin/episodes") / f"ep00{n}.json"
     return shorter(pieces(json.loads(book.read_text(encoding="utf-8"))["paragraphs"]), SIZE)
 
 
