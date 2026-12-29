@@ -17,7 +17,7 @@ from bookpod.listen import compare, faults, stray, whisper
 from bookpod.narrate import level, pieces, shorter
 from bookpod.voice import RATE
 from bookpod.vox import SIZE, voxcpm
-from trial_tools import STEP, loudness, whole
+from trial_tools import STEP, closed, loudness, whole
 
 TRIES, BUDGET, START = 10, 70 * 60, time.time()
 CLEAR = 0.5  # a wrong sound has to be this much likelier than the written one
@@ -43,6 +43,21 @@ def stop(text, wave, ear):
         return None
     x, y = ear.gap(wave, text, len([w for w in head.split() if any(c.isalpha() for c in w)]) - 1)
     return max([b - a for a, b in silences(wave) if a >= x - 0.15 and b <= y + 0.2], default=0.0)
+
+
+def stopped_on(text, wave, ear, n):
+    """Whether word number n ends on an m or n followed by silence, with no vowel between them."""
+    words = [w for w in text.split() if any(c.isalpha() for c in w)]
+    if [c for c in words[n] if c.isalpha()][-1] not in "من":
+        return False
+    if n == len(words) - 1:
+        return closed(wave, len(wave) / RATE)
+    x, y = ear.gap(wave, text, n)
+    rests = [(b - a, a, b) for a, b in silences(wave) if a <= y + 0.1 and b >= x - 0.1]
+    if not rests:
+        return False
+    _, a, b = max(rests)
+    return closed(wave, min(b - 0.02, a + 0.2))
 
 
 # how the text is put to the narrator, in turn; without its marks it was never read right
@@ -97,6 +112,9 @@ def judge(text, wave, broken, hear, ear):
         wrong.append("the end is cut")
     sound, fit, found = ear.compare(wave, text)
     names = [w for w in text.split() if any(c.isalpha() for c in w)]
+    wronged = {n for n, what, gain in found if "|" in what and gain > CLEAR}
+    fine = {n for n in wronged if stopped_on(text, wave, ear, n)}  # the vowel heard there was never said
+    found = [f for f in found if not ("|" in f[1] and f[0] in fine)]
     bad = [f"{names[n]} {what} {gain:.1f}" for n, what, gain in found if gain > CLEAR]
     if bad:
         wrong.append(f"sounds: {bad}")
@@ -104,7 +122,7 @@ def judge(text, wave, broken, hear, ear):
         wrong.append(f"far from the text: {fit:.2f}")
     near = sorted((round(gain, 1), names[n], what) for n, what, gain in found)[-2:]
     ends = [names[n] for n, what, gain in found if "|" in what and gain > CLEAR]
-    return wrong, len(wrong) * 10 + len(bad) * 5 + lost, ends, f"stop {pause if pause is None else round(pause, 2)} | letters off {lost} | fit {fit:.3f} | {len(found)} sounds asked, nearest {near} | {sound}"
+    return wrong, len(wrong) * 10 + len(bad) * 5 + lost, ends, f"stopped on {[names[n] for n in fine]} | stop {pause if pause is None else round(pause, 2)} | letters off {lost} | fit {fit:.3f} | {len(found)} sounds asked, nearest {near} | {sound}"
 
 
 def paragraphs(n):
@@ -116,12 +134,13 @@ from bookpod.sounds import Ear
 
 where, out = sys.argv[1], Path(sys.argv[2])
 hear, ear = whisper(), Ear()
-if where == "again":  # hear readings already kept: python trial.py again DIR
+if where == "again":  # hear readings already made, and name them by what is heard: python trial.py again DIR
     failed = []
-    for file in sorted(out.glob("*-pass.wav")):
+    for file in sorted(out.glob("*.wav")):
         n, i = map(int, file.stem.split("-")[:2])
         wrong, _, _, seen = judge(paragraphs(n)[i][1], soundfile.read(file, dtype="float32")[0], False, hear, ear)
         failed += [file.stem] * bool(wrong)
+        file.rename(out / f"{n}-{i:02d}-{'FAIL' if wrong else 'pass'}.wav")
         print(f"AGAIN {n}.{i} {wrong or 'PASS'} | {seen}", flush=True)
     print("AGAIN FAILED", failed)
     sys.exit()

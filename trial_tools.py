@@ -24,3 +24,26 @@ def whole(wave):
     fade = min(len(out), RATE // 25)
     out[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)
     return out, faint, broken
+
+
+def closed(wave, end):
+    """Whether the sound that stops at `end` (seconds) is an m or n with no vowel after it.
+
+    The listener learnt from the Quran and hears the ending it knows even where nothing was said, as in
+    «الرحيم» before «مالك يوم الدين». A nasal has next to nothing at 1700-3600 Hz, a vowel does."""
+    from numpy.fft import rfft, rfftfreq
+
+    size, cut = int(RATE * 0.03), int(end * RATE)
+    part = wave[max(0, cut - int(RATE * 0.6)) : cut]
+    if len(part) < size * 4:
+        return False
+    freq, high, low = rfftfreq(2048, 1 / RATE), [], []
+    for s in range(0, len(part) - size, STEP):
+        power = np.abs(rfft(part[s : s + size] * np.hanning(size), 2048)) ** 2
+        high.append(10 * np.log10(power[(freq > 1700) & (freq < 3600)].sum() + 1e-9))
+        low.append(10 * np.log10(power[(freq > 80) & (freq < 700)].sum() + 1e-9))
+    high, low = np.array(high), np.array(low)
+    heard = low > low.max() - 30
+    vowel = np.flatnonzero(heard & (high > high[heard].max() - 14))
+    after = np.flatnonzero(heard[vowel[-1] + 1 :])
+    return len(after) >= 4  # the closed lips are heard for 0.08 s, and nothing opens after them

@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        piece: ["sukun", "none", "fatha", "kasra", "alone", "karim"]
+        piece: ["again"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -30,15 +30,19 @@ jobs:
         run: |
           sudo swapoff -a && sudo rm -f /mnt/swapfile && sudo fallocate -l 12G /swap2 && sudo chmod 600 /swap2 && sudo mkswap /swap2 && sudo swapon /swap2; free -g
       - uses: actions/download-artifact@v4
-        if: matrix.piece == 'again'
         with: { pattern: "take-*", path: takes, merge-multiple: true, run-id: 52392961389, github-token: "${{ github.token }}" }
-      - run: PYTHONIOENCODING=utf-8 python probe.py ${{ matrix.piece }} takes
+      - run: rm takes/*-FAIL.wav
+      - uses: actions/download-artifact@v4
+        with: { pattern: "take-*", path: takes, merge-multiple: true, run-id: 52401156307, github-token: "${{ github.token }}" }
+      - run: rm takes/*-FAIL.wav
+      - uses: actions/download-artifact@v4
+        with: { pattern: "take-2.8", path: takes, merge-multiple: true, run-id: 52418839190, github-token: "${{ github.token }}" }
+      - run: ls takes && test $(ls takes | wc -l) = 24
+      - run: PYTHONIOENCODING=utf-8 python trial.py ${{ matrix.piece }} takes
       - uses: actions/upload-artifact@v4
-        if: matrix.piece != 'again'
         with: { name: "take-${{ matrix.piece }}", path: takes, retention-days: 5 }
   join:
     needs: voice
-    if: false
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -46,12 +50,6 @@ jobs:
         with: { ref: books, path: books-data, persist-credentials: false }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - uses: actions/download-artifact@v4
-        with: { pattern: "take-*", path: takes, merge-multiple: true, run-id: 52392961389, github-token: "${{ github.token }}" }
-      - run: rm takes/*-FAIL.wav
-      - uses: actions/download-artifact@v4
-        with: { pattern: "take-*", path: takes, merge-multiple: true, run-id: 52401156307, github-token: "${{ github.token }}" }
-      - run: rm takes/*-FAIL.wav
       - uses: actions/download-artifact@v4
         with: { pattern: "take-*", path: takes, merge-multiple: true }
       - run: |
