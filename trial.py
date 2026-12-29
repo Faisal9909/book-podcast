@@ -80,9 +80,20 @@ def parts(text, ends):
     return [" ".join(p) for p in out if p]
 
 
-def read(text, mark, ends, say):
+def stopped(part, sukun):
+    """The part as a reader stopping on its last word says it: a full stop after it, and no short vowel at
+    its end, since the narrator reads one there when it is written, and not always the one written."""
+    word = part.rstrip("،؛.")
+    bare = word.rstrip("\u064c\u064d\u064e\u064f\u0650")  # -an is kept, it is said as a long a
+    return bare + ("\u0652" if sukun and bare != word and bare[-1] not in "ةىاوي\u0651" else "") + "."
+
+
+def read(text, mark, ends, say, sukun):
     waves, faint, broken = [], 0.0, False
-    for part in parts(text, ends):
+    cut_up = parts(text, ends)
+    for k, part in enumerate(cut_up):
+        if k < len(cut_up) - 1:
+            part = stopped(part, sukun)
         wave, less, cut = whole(say(part.replace(": ", mark, 1)))
         waves += [level(wave), np.zeros(RATE // 8, np.float32)]
         faint, broken = max(faint, less), broken or cut
@@ -143,7 +154,7 @@ for t in range(TRIES):
     if best and time.time() - START > BUDGET:
         break
     way, mark = WAYS[t % len(WAYS)]
-    wave, faint, broken = read(text, mark, ends, say)
+    wave, faint, broken = read(text, mark, ends, say, t % 2 == 1)
     wrong, far, bad, seen = judge(text, wave, broken, hear, ear)
     print(f"TRY {n}.{i} {t + 1} {way} {sorted(ends)}: {'PASS' if not wrong else wrong} {len(wave) / RATE:.1f}s | {seen}", flush=True)
     ends |= set(bad)
