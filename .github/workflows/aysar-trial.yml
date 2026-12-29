@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        piece: ["1.6", "2.12"]
+        piece: ["1.7"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -55,7 +55,13 @@ jobs:
         with: { python-version: "3.12" }
       - uses: actions/download-artifact@v4
         with: { pattern: "take-*", path: takes, merge-multiple: true, run-id: 52613977732, github-token: "${{ github.token }}" }
-      - run: rm takes/1-06-*.wav takes/2-12-*.wav
+      - run: |  # the heading of 1.6 is the reciter's now, so the pieces after it move by one
+          rm takes/1-06-*.wav takes/2-12-*.wav
+          mv takes/1-09-pass.wav takes/1-10-pass.wav
+          mv takes/1-08-pass.wav takes/1-09-pass.wav
+          mv takes/1-07-pass.wav takes/1-08-pass.wav
+      - uses: actions/download-artifact@v4
+        with: { pattern: "take-2.12", path: takes, merge-multiple: true, run-id: 52620108029, github-token: "${{ github.token }}" }
       - uses: actions/download-artifact@v4
         with: { pattern: "take-*", path: takes, merge-multiple: true }
       - run: ls takes && test $(ls takes | wc -l) = 19
