@@ -18,6 +18,7 @@ from bookpod.voice import RATE
 from bookpod.vox import voxcpm
 from spoken import verse
 
+# the spaces give every part its own seeds, and the narrator never sees them
 part, out, start = int(sys.argv[1]), Path(sys.argv[2]), time.time()
 config = json.loads(Path("config.json").read_text(encoding="utf-8"))["voxcpm"]
 say, hear, ear = voxcpm(config["model"], Path("books-data") / config["sample"]), whisper(), Ear()
@@ -32,7 +33,7 @@ for t in range(60):
     if time.time() - start > 45 * 60:
         break
     way = (t + part) % len(WAYS)
-    wave, _, broken = trial_tools.whole(say(WAYS[way]))
+    wave, _, broken = trial_tools.whole(say(WAYS[way] + " " * part))
     said = [text, text, text, text, WAYS[4], WAYS[5]][way]
     heard = hear(wave)
     _, fit, found = ear.compare(wave, said)
