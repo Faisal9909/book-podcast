@@ -21,6 +21,8 @@ def meaning():
     for text in (first, second):
         text = text.replace("﴿يس﴾", name + ":", 1)
         words = re.sub(_QUOTE + r"(?= \S)", lambda m: m[1] + ":" if _bare(text[m.end() : m.end() + 4]).startswith(" أي") else m[1] + "،", text).split()
+        words = [w + ":" if _bare(w) == "فقال" or (_bare(w) == "تعالى" and _bare(words[k + 1]) == "لأملأن") else w
+                 for k, w in enumerate(words)]
         line = []
         for k, word in enumerate(words):
             here = [_bare(w) for w in words[k : k + 3]]
