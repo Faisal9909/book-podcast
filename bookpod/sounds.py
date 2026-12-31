@@ -95,8 +95,8 @@ def sounds(text: str) -> list[list[tuple[frozenset, bool, str]]]:
                 if stopped:
                     add(["n", "m", "nn"], True)
                 else:
-                    if double and one == "y" and "\u0650" in before:
-                        kinds = {"y", "yy"}
+                    if double and (one, True) in (("y", "\u0650" in before), ("w", "\u064f" in before)):
+                        kinds = {one, one * 2}
                     add(kinds, False, "" if len(kinds) > 1 or not i or last else ("double" if double else "single"))
             nasal = False
             vowel = next((VOWEL[m] for m in marks if m in VOWEL), None)
@@ -106,6 +106,8 @@ def sounds(text: str) -> list[list[tuple[frozenset, bool, str]]]:
                 long = (nxt[0] in ("ا", "ى") and vowel == "a" and not _wasl(letters, i + 1)) or (
                     not nxt[1] and ((nxt[0] == "و" and vowel == "u") or (nxt[0] == "ي" and vowel == "i")))
                 rest = [x for x, _ in letters[i + 2 :]]
+                if long and vowel == "u" and re.fullmatch("[وفبك]?اولئك", bare):
+                    long = False  # its waw is written and not said
                 if long and (not rest or rest == ["ا"]) and nextwasl:
                     add([vowel, vowel * 2])
                 elif long:
@@ -117,6 +119,8 @@ def sounds(text: str) -> list[list[tuple[frozenset, bool, str]]]:
                     add([vowel, vowel * 2], True, "end")
                 elif vowel == "i" and nxt[0] == "ي" and SHADDA in nxt[1]:
                     add(["i", "ii"])  # iyy and iiy are one sound
+                elif vowel == "u" and nxt[0] == "و" and SHADDA in nxt[1]:
+                    add(["u", "uu"])  # and so are uww and uuw
                 elif vowel == "a" and i == 0 and bare[1:] == "الله":
                     add(["a", "aa"])  # the listener hears the long a of the name in it
                 else:

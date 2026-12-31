@@ -7,21 +7,24 @@ from pathlib import Path
 
 import soundfile
 
+from bookpod import vox
 from bookpod.listen import whisper
 from bookpod.sounds import Ear
 from bookpod.voice import RATE
-from bookpod.vox import voxcpm
 from lessons import lines
 from trial import record
 
 book, share, of, out = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4])
 todo = {f"{n}.{i}": text for n in range(1, len(list((book / "episodes").glob("ep*.json"))) + 1)
         for i, (text, _) in enumerate(lines(book, n))}
+if sys.argv[5:]:  # said again: from other seeds than the first time, and others on each machine
+    first = vox.seeds
+    vox.seeds = lambda text: first(f"{share} {text}")
 names = (sys.argv[5:] or sorted(todo, key=lambda name: -len(todo[name])))[share::of]
 out.mkdir(parents=True)
 if names:
     config = json.loads(Path("config.json").read_text(encoding="utf-8"))["voxcpm"]
-    say, hear, ear = voxcpm(config["model"], book.parent.parent / config["sample"]), whisper(), Ear()
+    say, hear, ear = vox.voxcpm(config["model"], book.parent.parent / config["sample"]), whisper(), Ear()
 for name in names:
     n, i = map(int, name.split("."))
     wave, right = record(todo[name], say, hear, ear, name)

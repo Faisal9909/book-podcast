@@ -31,7 +31,7 @@ jobs:
       - name: Memory
         run: |
           sudo swapoff -a && sudo rm -f /mnt/swapfile && sudo fallocate -l 12G /swap2 && sudo chmod 600 /swap2 && sudo mkswap /swap2 && sudo swapon /swap2; free -g
-      - env: { PIECES: "" }
+      - env: { PIECES: "1.5 1.6 4.0 4.3 6.5 7.1 7.2 8.4 8.5 1.5 1.6 4.0 4.3 6.5 7.1 7.2 8.4 8.5" }
         run: PYTHONIOENCODING=utf-8 python narrate_lessons.py books-data/books/aysar-yasin-mukhtasar ${{ matrix.share }} 18 takes $PIECES
       - uses: actions/upload-artifact@v4
         if: always()
