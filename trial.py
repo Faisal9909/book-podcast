@@ -17,6 +17,7 @@ from bookpod.listen import compare, faults, stray, whisper
 from bookpod.narrate import level, pieces, shorter
 from bookpod.voice import RATE
 from bookpod.vox import SIZE, voxcpm
+from spoken import meaning, verse
 from trial_tools import STEP, closed, loudness, whole
 
 TRIES, BUDGET, START = 10, 70 * 60, time.time()
@@ -126,6 +127,8 @@ def judge(text, wave, broken, hear, ear):
 
 
 def paragraphs(n):
+    if n in (3, 4):
+        return [("prose", t, "sentence") for t in (meaning() if n == 3 else verse())]
     book = Path("books-data/books/aysar-yasin/episodes") / f"ep00{n}.json"
     return shorter(pieces(json.loads(book.read_text(encoding="utf-8"))["paragraphs"]), SIZE)
 
@@ -161,5 +164,13 @@ for t in range(TRIES):
         best = ((bool(wrong), far), level(wave), t + 1)
     if not wrong:
         break
+kept = best[1]
+if n == 4:  # leave out the word that led into the verse, at the quietest moment before the next
+    from bookpod.reciter import faded, quietest
+
+    x, y = ear.gap(kept, text, 0)
+    cut = quietest(kept, (x + y) / 2, max(0.06, (y - x) / 2))
+    print(f"CUT gap {x:.2f}-{y:.2f} at {cut / RATE:.2f} of {len(kept) / RATE:.2f}s", flush=True)
+    kept = faded(kept[cut:])
 print(f"KEPT {n}.{i} try {best[2]} {'PASS' if not best[0][0] else 'FAIL'} at {(time.time() - START) / 60:.0f} min", flush=True)
-soundfile.write(out / f"{n}-{i:02d}-{'pass' if not best[0][0] else 'FAIL'}.wav", best[1], RATE)
+soundfile.write(out / f"{n}-{i:02d}-{'pass' if not best[0][0] else 'FAIL'}.wav", kept, RATE)
