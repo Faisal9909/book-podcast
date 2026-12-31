@@ -133,44 +133,54 @@ def paragraphs(n):
     return shorter(pieces(json.loads(book.read_text(encoding="utf-8"))["paragraphs"]), SIZE)
 
 
-from bookpod.sounds import Ear
+def record(text, say, hear, ear, name):
+    """(the best reading, whether it is right), told as it goes under the name."""
+    best, ends, begun = None, set(), time.time()
+    for t in range(TRIES):
+        if best and time.time() - begun > BUDGET:
+            break
+        way, mark = WAYS[t % len(WAYS)]
+        wave, faint, broken = read(text, mark, ends, say, t % 2 == 1)
+        wrong, far, bad, seen = judge(text, wave, broken, hear, ear)
+        print(f"TRY {name} {t + 1} {way} {sorted(ends)}: {'PASS' if not wrong else wrong} {len(wave) / RATE:.1f}s | {seen}", flush=True)
+        ends |= set(bad)
+        if best is None or (bool(wrong), far) < best[0]:
+            best = ((bool(wrong), far), level(wave), t + 1)
+        if not wrong:
+            break
+    print(f"KEPT {name} try {best[2]} {'PASS' if not best[0][0] else 'FAIL'} at {(time.time() - START) / 60:.0f} min", flush=True)
+    return best[1], not best[0][0]
 
-where, out = sys.argv[1], Path(sys.argv[2])
-hear, ear = whisper(), Ear()
-if where == "again":  # hear readings already made, and name them by what is heard: python trial.py again DIR
-    failed = []
-    for file in sorted(out.glob("*.wav")):
-        n, i = map(int, file.stem.split("-")[:2])
-        wrong, _, _, seen = judge(paragraphs(n)[i][1], soundfile.read(file, dtype="float32")[0], False, hear, ear)
-        failed += [file.stem] * bool(wrong)
-        file.rename(out / f"{n}-{i:02d}-{'FAIL' if wrong else 'pass'}.wav")
-        print(f"AGAIN {n}.{i} {wrong or 'PASS'} | {seen}", flush=True)
-    print("AGAIN FAILED", failed)
-    sys.exit()
-n, i = map(int, where.split("."))
-config = json.loads(Path("config.json").read_text(encoding="utf-8"))["voxcpm"]
-say = voxcpm(config["model"], Path("books-data") / config["sample"])
-out.mkdir()
-text, best, ends = paragraphs(n)[i][1], None, set()
-for t in range(TRIES):
-    if best and time.time() - START > BUDGET:
-        break
-    way, mark = WAYS[t % len(WAYS)]
-    wave, faint, broken = read(text, mark, ends, say, t % 2 == 1)
-    wrong, far, bad, seen = judge(text, wave, broken, hear, ear)
-    print(f"TRY {n}.{i} {t + 1} {way} {sorted(ends)}: {'PASS' if not wrong else wrong} {len(wave) / RATE:.1f}s | {seen}", flush=True)
-    ends |= set(bad)
-    if best is None or (bool(wrong), far) < best[0]:
-        best = ((bool(wrong), far), level(wave), t + 1)
-    if not wrong:
-        break
-kept = best[1]
-if n == 4:  # leave out the word that led into the verse, at the quietest moment before the next
-    from bookpod.reciter import faded, quietest
 
-    x, y = ear.gap(kept, text, 0)
-    cut = quietest(kept, (x + y) / 2, max(0.06, (y - x) / 2))
-    print(f"CUT gap {x:.2f}-{y:.2f} at {cut / RATE:.2f} of {len(kept) / RATE:.2f}s", flush=True)
-    kept = faded(kept[cut:])
-print(f"KEPT {n}.{i} try {best[2]} {'PASS' if not best[0][0] else 'FAIL'} at {(time.time() - START) / 60:.0f} min", flush=True)
-soundfile.write(out / f"{n}-{i:02d}-{'pass' if not best[0][0] else 'FAIL'}.wav", kept, RATE)
+def main():
+    from bookpod.sounds import Ear
+
+    where, out = sys.argv[1], Path(sys.argv[2])
+    hear, ear = whisper(), Ear()
+    if where == "again":  # hear readings already made, and name them by what is heard: python trial.py again DIR
+        failed = []
+        for file in sorted(out.glob("*.wav")):
+            n, i = map(int, file.stem.split("-")[:2])
+            wrong, _, _, seen = judge(paragraphs(n)[i][1], soundfile.read(file, dtype="float32")[0], False, hear, ear)
+            failed += [file.stem] * bool(wrong)
+            file.rename(out / f"{n}-{i:02d}-{'FAIL' if wrong else 'pass'}.wav")
+            print(f"AGAIN {n}.{i} {wrong or 'PASS'} | {seen}", flush=True)
+        print("AGAIN FAILED", failed)
+        sys.exit()
+    n, i = map(int, where.split("."))
+    config = json.loads(Path("config.json").read_text(encoding="utf-8"))["voxcpm"]
+    say = voxcpm(config["model"], Path("books-data") / config["sample"])
+    out.mkdir()
+    kept, right = record(paragraphs(n)[i][1], say, hear, ear, where)
+    if n == 4:  # leave out the word that led into the verse, at the quietest moment before the next
+        from bookpod.reciter import faded, quietest
+
+        x, y = ear.gap(kept, paragraphs(n)[i][1], 0)
+        cut = quietest(kept, (x + y) / 2, max(0.06, (y - x) / 2))
+        print(f"CUT gap {x:.2f}-{y:.2f} at {cut / RATE:.2f} of {len(kept) / RATE:.2f}s", flush=True)
+        kept = faded(kept[cut:])
+    soundfile.write(out / f"{n}-{i:02d}-{'pass' if right else 'FAIL'}.wav", kept, RATE)
+
+
+if __name__ == "__main__":
+    main()
