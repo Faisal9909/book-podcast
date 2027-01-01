@@ -5,6 +5,7 @@ A reading is kept only when its words, its sounds, the stops after the words bei
 ending are all right. A paragraph that never comes out right is reported and is not published.
 """
 import json
+import re
 import sys
 import time
 from difflib import SequenceMatcher
@@ -20,7 +21,7 @@ from bookpod.vox import SIZE, voxcpm
 from spoken import meaning, verse
 from trial_tools import STEP, closed, loudness, whole
 
-TRIES, BUDGET, START = 10, 70 * 60, time.time()
+TRIES, SAME, BUDGET, START = 10, 4, 70 * 60, time.time()
 CLEAR = 0.0  # was 0.5; a wrong sound has to be this much likelier than the written one
 
 
@@ -135,7 +136,7 @@ def paragraphs(n):
 
 def record(text, say, hear, ear, name):
     """(the best reading, whether it is right), told as it goes under the name."""
-    best, ends, begun = None, set(), time.time()
+    best, ends, begun, always = None, set(), time.time(), None
     for t in range(TRIES):
         if best and time.time() - begun > BUDGET:
             break
@@ -147,6 +148,11 @@ def record(text, say, hear, ear, name):
         if best is None or (bool(wrong), far) < best[0]:
             best = ((bool(wrong), far), level(wave), t + 1)
         if not wrong:
+            break
+        missed = {m for w in wrong if w.startswith("sounds") for m in re.findall(r"['\"](\S+ \S+) [\d.]+['\"]", w)}
+        always = missed if always is None else always & missed
+        if t + 1 >= SAME and always:  # said wrong every time: the sentence is to be changed, not said again
+            print(f"ALWAYS {name} {sorted(always)}", flush=True)
             break
     print(f"KEPT {name} try {best[2]} {'PASS' if not best[0][0] else 'FAIL'} at {(time.time() - START) / 60:.0f} min", flush=True)
     return best[1], not best[0][0]

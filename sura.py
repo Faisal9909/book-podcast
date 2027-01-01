@@ -41,7 +41,7 @@ def text(source, book, sura):
         print(n, [int(first), int(last)], len(pieces), "pieces")
         for i, (piece, _) in enumerate(pieces):
             bare = [w for w in piece.split() if re.search("[بتثجحخدذرزسشصضطظعغفقكمنهءأإؤئ](?![\u064b-\u0652])", w)]
-            drawn = [w for w in piece.split() if re.match("[وف]\u064eا[^ل]\u0652", w)]
+            drawn = [w for w in piece.split() if re.match("[وف]\u064eا[^ل]\u0652|ف\u064eال[^ل]", w)]
             if bare or drawn:
                 print(f"  {n}.{i} unmarked {bare} the narrator may draw out {drawn}")
 
