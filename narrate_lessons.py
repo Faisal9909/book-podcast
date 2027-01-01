@@ -11,8 +11,8 @@ from bookpod import vox
 from bookpod.listen import whisper
 from bookpod.sounds import Ear
 from bookpod.voice import RATE
-from lessons import lines
-from trial import record
+from lessons import breath, lines, numbered
+from trial import record, silences
 
 book, share, of, out = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4])
 todo = {f"{n}.{i}": text for n in range(1, len(list((book / "episodes").glob("ep*.json"))) + 1)
@@ -28,4 +28,7 @@ if names:
 for name in names:
     n, i = map(int, name.split("."))
     wave, right = record(todo[name], say, hear, ear, name)
+    last = numbered(todo[name])
+    if last is not None:
+        wave = breath(wave, silences(wave), *ear.gap(wave, todo[name], last), RATE)
     soundfile.write(out / f"{n:02d}-{i:02d}-{'pass' if right else 'FAIL'}.wav", wave, RATE)

@@ -3,7 +3,7 @@
 name: aysar-trial
 on:
   push:
-    branches: [claude/amazing-faraday-9zow3i]
+    branches: [claude/aysar-quran]
     paths: [.github/workflows/aysar-trial.yml]
 permissions:
   contents: read
@@ -31,8 +31,8 @@ jobs:
       - name: Memory
         run: |
           sudo swapoff -a && sudo rm -f /mnt/swapfile && sudo fallocate -l 12G /swap2 && sudo chmod 600 /swap2 && sudo mkswap /swap2 && sudo swapon /swap2; free -g
-      - env: { PIECES: "6.0 6.3 6.0 6.3 6.0 6.3 6.0 6.3 6.0 6.3 6.0 6.3 6.0 6.3 6.0 6.3 6.0 6.3 6.0 6.3" }
-        run: PYTHONIOENCODING=utf-8 python narrate_lessons.py books-data/books/aysar-yasin-mukhtasar ${{ matrix.share }} 20 takes $PIECES
+      - env: { BOOK: aysar-fatiha-mukhtasar, PIECES: "" }
+        run: PYTHONIOENCODING=utf-8 python narrate_lessons.py books-data/books/$BOOK ${{ matrix.share }} 20 takes $PIECES
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "lessons-${{ matrix.share }}", path: takes, retention-days: 5 }
