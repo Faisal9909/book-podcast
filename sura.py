@@ -2,18 +2,14 @@
 
 python sura.py text  TEXT BOOK SURA       write the lessons of TEXT as episodes, and list their pieces
 python sura.py cuts  FULL.mp3 BOOK CUTS   find where each lesson's verses begin and end in the recitation
-python sura.py join  FULL.mp3 BOOK CUTS TAKES OUT   put every episode together
-python sura.py feed  BOOK OUT URL TITLE DESCRIPTION   write OUT/feed.xml for the episodes in OUT
+python sura.py join  FULL.mp3 BOOK CUTS TAKES OUT   put together every episode whose pieces are all right; channel.py lists them
 
 TEXT has a line "## FIRST LAST TITLE" before each lesson, and a paragraph on each line after it."""
 import json
 import re
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
-from email.utils import format_datetime
 from pathlib import Path
-from xml.sax.saxutils import escape
 
 import numpy as np
 
@@ -55,16 +51,42 @@ def find(whole, part, rate):
     return int(score.argmax()) / rate, float(score.max())
 
 
+def span(whole, verse, after, rate):
+    """(start, end, how alike) in seconds of a verse recited after a moment, by its first and last six seconds."""
+    loud = np.flatnonzero(np.abs(verse) > 0.01)
+    verse, size = verse[loud[0] : loud[-1]], int(6 * rate)
+    part = whole[int(after * rate) : int((after + 700) * rate) + len(verse)]
+    late = max(0, len(verse) - size)
+    (a, x), (b, y) = find(part, verse[:size], rate), find(part, verse[late:], rate)
+    return after + a, after + b + (len(verse) - late) / rate, min(x, y)
+
+
 def cuts(full, book, out):
-    whole, step, found = decode(Path(full).read_bytes()), 3, []
-    for e in episodes(book):
-        verse = decode(download(AYAH.format(reciter=RECITER, sura=e["sura"], aya=e["verses"][0])))
-        loud = np.flatnonzero(np.abs(verse) > 0.01)
-        at, alike = find(whole[::step], verse[loud[0] : loud[-1]][::step], RATE // step)
-        assert alike > 0.8, f"verse {e['verses'][0]} was not found in the recitation"
-        found.append(0.0 if e["verses"][0] == 1 else quietest(whole, at - 0.04, 0.1) / RATE)
-    ends = [*found[1:], len(whole) / RATE]
-    Path(out).write_text(json.dumps([[round(a, 3), round(b, 3)] for a, b in zip(found, ends)]))
+    from concurrent.futures import ThreadPoolExecutor
+
+    step, rate, lessons = 6, RATE / 6, episodes(book)
+    whole = decode(Path(full).read_bytes())
+    thin = lambda wave: wave[: len(wave) // step * step].reshape(-1, step).mean(1)
+    verses = sorted({v for e in lessons for v in (e["verses"][0], e["verses"][0] - 1, e["verses"][1]) if v})
+    get = lambda v: thin(decode(download(AYAH.format(reciter=RECITER, sura=lessons[0]["sura"], aya=v))))
+    with ThreadPoolExecutor(8) as pool:
+        recited = dict(zip(verses, pool.map(get, verses)))
+    low, at, after = thin(whole), {}, 0.0
+    for v in verses:
+        at[v] = span(low, recited[v], after, rate)
+        assert at[v][2] > 0.7, f"verse {v} was not found in the recitation: {at[v]}"
+        after = at[v][0]
+    times = []
+    for e in lessons:
+        first, last = e["verses"]
+        if first > 1:  # found twice over: where it begins, and where the one before it ends
+            assert abs(at[first][0] - at[first - 1][1]) < 0.3, f"verse {first} does not follow the one before it"
+        a = 0.0 if first == 1 else quietest(whole, at[first][0] - 0.04, 0.1) / RATE
+        b = at[last][1]  # the next verse may begin at once, unless the sura is over
+        times.append([a, len(whole) / RATE if len(whole) / RATE - b < 2 else quietest(whole, b, 0.1) / RATE])
+    for here, after in zip(times, times[1:]):
+        here[1] = after[0]
+    Path(out).write_text(json.dumps([[round(a, 3), round(b, 3)] for a, b in times]))
     print(Path(out).read_text())
 
 
@@ -75,42 +97,23 @@ def join(full, book, times, takes, out):
     Path(out).mkdir(exist_ok=True)
     for e, (a, b) in zip(episodes(book), json.loads(Path(times).read_text())):
         n, recited = e["n"], whole[int(a * RATE) : int(b * RATE)]
+        pieces = lines(book, n)
+        missing = [i for i in range(len(pieces)) if not (Path(takes) / f"{n:02d}-{i:02d}-pass.wav").exists()]
+        if missing:
+            print(n, "waits for pieces", missing)
+            continue
         recited = recited[max(0, int(np.argmax(np.abs(recited) > 0.01)) - RATE // 10) :]
         waves = [silence(0.4), level(faded(recited, 0.03, 0.2)), silence(1.0)]
-        for i, (_, pause) in enumerate(lines(book, n)):
+        for i, (_, pause) in enumerate(pieces):
             take = Path(takes) / f"{n:02d}-{i:02d}-pass.wav"
-            assert take.exists(), f"no right reading of {n}.{i}"
             waves += [soundfile.read(take, dtype="float32")[0], silence(PAUSE[pause])]
         raw, wave = Path(out) / "episode.wav", np.concatenate([*waves, silence(1.0)])
         soundfile.write(raw, wave, RATE)
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", raw, "-ac", "1", "-ar", str(RATE), "-b:a", "64k",
-                        "-metadata", f"title={e['title']}", "-metadata", f"track={n}", Path(out) / f"{n:02d}.mp3"], check=True)
+                        "-metadata", f"title={e['title']}", "-metadata", f"track={n}", Path(out) / f"{e['sura']:03d}-{n:02d}.mp3"], check=True)
         raw.unlink()
         print(n, round(len(wave) / RATE), "s")
 
 
-def feed(book, out, url, title, about):
-    from mutagen.mp3 import MP3
-
-    info, start, items = json.loads((Path(book) / "book.json").read_text(encoding="utf-8")), datetime.now(timezone.utc) - timedelta(hours=3), ""
-    for e in episodes(book):
-        n, file = e["n"], Path(out) / f"{e['n']:02d}.mp3"
-        items += f"""<item><title>{escape(e["title"])}</title><description>{escape(e["title"])}</description>
-<enclosure url="{url}/{file.name}" length="{file.stat().st_size}" type="audio/mpeg"/>
-<guid isPermaLink="false">{Path(book).name}-{n:02d}</guid><pubDate>{format_datetime(start + timedelta(minutes=n))}</pubDate>
-<itunes:episode>{n}</itunes:episode><itunes:duration>{round(MP3(file).info.length)}</itunes:duration></item>
-"""
-    (Path(out) / "feed.xml").write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
-<channel><title>{escape(title)}</title><link>{info["source"]}</link><language>ar</language>
-<description>{escape(about)}</description>
-<itunes:author>{escape(info["author"])}</itunes:author><itunes:type>serial</itunes:type>
-<itunes:image href="{url}/cover.jpg"/>
-<itunes:category text="Religion &amp; Spirituality"><itunes:category text="Islam"/></itunes:category>
-<itunes:explicit>false</itunes:explicit><itunes:block>Yes</itunes:block>
-{items}</channel></rss>
-""", encoding="utf-8")
-
-
 if __name__ == "__main__":
-    {"text": text, "cuts": cuts, "join": join, "feed": feed}[sys.argv[1]](*sys.argv[2:])
+    {"text": text, "cuts": cuts, "join": join}[sys.argv[1]](*sys.argv[2:])
