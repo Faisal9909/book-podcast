@@ -83,7 +83,10 @@ def cuts(full, book, out, first=1):
     for e in lessons:
         begin, last = e["verses"]
         if begin > 1:  # found twice over: where it begins, and where the one before it ends
-            assert abs(at[begin][0] - at[begin - 1][1]) < 0.3, f"verse {begin} does not follow the one before it"
+            ends, starts = at[begin - 1][1], at[begin][0]
+            between = np.abs(low[int((ends + 0.05) * rate) : int((starts - 0.05) * rate)])
+            silent = ends < starts < ends + 1.5 and between.max(initial=0) < 0.03  # the reciter stopped for longer
+            assert abs(starts - ends) < 0.3 or silent, f"verse {begin} does not follow the one before it"
         a = 0.0 if begin == 1 else quietest(whole, at[begin][0] - 0.04, 0.1) / RATE
         b = at[last][1]  # the next verse may begin at once, unless the sura is over
         times.append([a, len(whole) / RATE if len(whole) / RATE - b < 2 else quietest(whole, b, 0.1) / RATE])
