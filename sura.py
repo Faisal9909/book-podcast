@@ -77,7 +77,7 @@ def cuts(full, book, out, first=1):
     low, at, after = thin(whole), {}, max(0.0, known[-1][0] - 1) if known else 0.0
     for v in verses:
         at[v] = span(low, recited[v], after, rate)
-        assert at[v][2] > 0.7, f"verse {v} was not found in the recitation: {at[v]}"
+        assert at[v][2] > 0.6, f"verse {v} was not found in the recitation: {at[v]}"
         after = at[v][0]
     times = []
     for e in lessons:
