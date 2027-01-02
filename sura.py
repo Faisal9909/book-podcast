@@ -1,9 +1,10 @@
 """An abridged tafsir of one sura as a podcast channel. See TAFSIR.md for the whole method.
 
 python sura.py text  TEXT BOOK SURA       write the lessons of TEXT as episodes, and list their pieces
-python sura.py cuts  FULL.mp3 BOOK CUTS   find where each lesson's verses begin and end in the recitation
-python sura.py join  FULL.mp3 BOOK CUTS TAKES OUT   put together every episode whose pieces are all right; channel.py lists them
+python sura.py cuts  FULL.mp3 BOOK CUTS [FIRST]   find where each lesson's verses begin and end in the recitation
+python sura.py join  FULL.mp3 BOOK CUTS TAKES OUT [FIRST]   put together every episode whose pieces are all right; channel.py lists them
 
+FIRST is the lesson to begin at: the ones before it are left as they were found or put together before.
 TEXT has a line "## FIRST LAST TITLE" before each lesson, and a paragraph on each line after it."""
 import json
 import re
@@ -61,41 +62,46 @@ def span(whole, verse, after, rate):
     return after + a, after + b + (len(verse) - late) / rate, min(x, y)
 
 
-def cuts(full, book, out):
+def cuts(full, book, out, first=1):
     from concurrent.futures import ThreadPoolExecutor
 
-    step, rate, lessons = 6, RATE / 6, episodes(book)
+    first = int(first)
+    step, rate, lessons = 6, RATE / 6, episodes(book)[first - 1 :]
+    known = json.loads(Path(out).read_text())[: first - 1] if first > 1 else []
     whole = decode(Path(full).read_bytes())
     thin = lambda wave: wave[: len(wave) // step * step].reshape(-1, step).mean(1)
     verses = sorted({v for e in lessons for v in (e["verses"][0], e["verses"][0] - 1, e["verses"][1]) if v})
     get = lambda v: thin(decode(download(AYAH.format(reciter=RECITER, sura=lessons[0]["sura"], aya=v))))
     with ThreadPoolExecutor(8) as pool:
         recited = dict(zip(verses, pool.map(get, verses)))
-    low, at, after = thin(whole), {}, 0.0
+    low, at, after = thin(whole), {}, max(0.0, known[-1][0] - 1) if known else 0.0
     for v in verses:
         at[v] = span(low, recited[v], after, rate)
         assert at[v][2] > 0.7, f"verse {v} was not found in the recitation: {at[v]}"
         after = at[v][0]
     times = []
     for e in lessons:
-        first, last = e["verses"]
-        if first > 1:  # found twice over: where it begins, and where the one before it ends
-            assert abs(at[first][0] - at[first - 1][1]) < 0.3, f"verse {first} does not follow the one before it"
-        a = 0.0 if first == 1 else quietest(whole, at[first][0] - 0.04, 0.1) / RATE
+        begin, last = e["verses"]
+        if begin > 1:  # found twice over: where it begins, and where the one before it ends
+            assert abs(at[begin][0] - at[begin - 1][1]) < 0.3, f"verse {begin} does not follow the one before it"
+        a = 0.0 if begin == 1 else quietest(whole, at[begin][0] - 0.04, 0.1) / RATE
         b = at[last][1]  # the next verse may begin at once, unless the sura is over
         times.append([a, len(whole) / RATE if len(whole) / RATE - b < 2 else quietest(whole, b, 0.1) / RATE])
+    times = known + times
     for here, after in zip(times, times[1:]):
         here[1] = after[0]
     Path(out).write_text(json.dumps([[round(a, 3), round(b, 3)] for a, b in times]))
     print(Path(out).read_text())
 
 
-def join(full, book, times, takes, out):
+def join(full, book, times, takes, out, first=1):
     import soundfile
 
     whole, silence = decode(Path(full).read_bytes()), lambda s: np.zeros(int(RATE * s), np.float32)
     Path(out).mkdir(exist_ok=True)
     for e, (a, b) in zip(episodes(book), json.loads(Path(times).read_text())):
+        if e["n"] < int(first):
+            continue
         n, recited = e["n"], whole[int(a * RATE) : int(b * RATE)]
         pieces = lines(book, n)
         missing = [i for i in range(len(pieces)) if not (Path(takes) / f"{n:02d}-{i:02d}-pass.wav").exists()]
