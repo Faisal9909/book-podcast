@@ -32,6 +32,8 @@ class Numbered(unittest.TestCase):
 
     def test_numbered_names_the_last_word_of_the_number(self):
         self.assertEqual(numbered("وَمِنْ هِدَايَةِ الْآيَاتِ، أَوَّلًا: كَذَا."), 3)
+        self.assertEqual(numbered("وَمِنْ هِدَايَةِ الْآيَتَيْنِ، أَوَّلًا: كَذَا."), 3)
+        self.assertEqual(numbered("وَمِنْ هِدَايَةِ الْآيَةِ، أَوَّلًا: كَذَا."), 3)
         self.assertEqual(numbered("حَادِيَ عَشَرَ: كَذَا."), 1)
         self.assertIsNone(numbered("قَالَ: كَذَا."))
 

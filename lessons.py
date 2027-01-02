@@ -13,7 +13,7 @@ from bookpod.textnorm import strip_diacritics
 
 FIT = 230  # letters in a request
 STOP = 0.5  # seconds after a number such as «خامسًا»
-_NUMBER = re.compile(r"^((?:.*الآيات، )?(?:(?:حادي|ثاني|ثالث|رابع|خامس|سادس|سابع|ثامن|تاسع) عشر|أولا|ثانيا|ثالثا|رابعا|خامسا|سادسا|سابعا|ثامنا|تاسعا|عاشرا|عشرون))[،:]")
+_NUMBER = re.compile(r"^((?:.*الآي(?:ات|تين|ة)، )?(?:(?:حادي|ثاني|ثالث|رابع|خامس|سادس|سابع|ثامن|تاسع) عشر|أولا|ثانيا|ثالثا|رابعا|خامسا|سادسا|سابعا|ثامنا|تاسعا|عاشرا|عشرون))[،:]")
 
 
 def _long(text):
@@ -51,7 +51,7 @@ def lines(book, n):
     out = []
     for paragraph in episode["paragraphs"]:
         here = []  # every number of the lessons learnt starts a request, after a longer pause
-        paragraph = re.sub(r"(ال[^ ]*آ[^ ]*ت[^ ]*): (?=أ)", r"\1، ", paragraph)
+        paragraph = re.sub(r"(ال[^ ]*آ[^ ]*[تة][^ ]*): (?=أ)", r"\1، ", paragraph)
         for sentence in re.split(r"(?<=[.؟])\s+", paragraph.strip()):
             sentence = _counted(sentence)
             if numbered(sentence) is None and here and _long(here[-1]) + _long(sentence) <= FIT:
